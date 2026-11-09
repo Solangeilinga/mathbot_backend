@@ -7,10 +7,9 @@
 // (2023, 2022) — voir scripts/insertRealSubjects.js pour le détail par session.
 // Sessions couvertes : 2025, 2023, 2022, 2021, 2013 (toutes 1er tour).
 //
-// ⚠️ Limite connue et assumée : aucune des 5 sessions récupérées ne contient de
-// question de Probabilités — ce chapitre n'a donc pas d'annale réelle indexée
-// pour l'instant. Mieux vaut l'absence de couverture que d'y insérer un exercice
-// inventé étiqueté comme "vraie annale". Pas de session 2020 trouvée non plus
+// Les "Probabilités" ne figurent ni dans les programmes officiels de 4e/3e ni
+// dans aucune des 5 sessions : il n'y a donc volontairement aucun chapitre de ce
+// nom (voir lib/programme.js). Pas de session 2020 trouvée non plus
 // (voir scripts/insertRealSubjects.js).
 
 const CORPUS = [

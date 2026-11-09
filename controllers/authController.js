@@ -4,7 +4,7 @@ const { v4: uuidv4 } = require("uuid");
 const { queryOne, run } = require("../lib/db");
 const { signToken } = require("../middlewares/auth");
 
-const CHAPITRES = ["Probabilités", "Géométrie", "Algèbre", "Fonctions", "Statistiques", "Trigonométrie"];
+const CHAPITRES = ["Algèbre", "Fonctions", "Géométrie", "Trigonométrie", "Statistiques"];
 
 async function register(req, res) {
   const { nom, prenom, email, password } = req.body;

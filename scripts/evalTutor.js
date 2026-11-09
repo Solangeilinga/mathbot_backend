@@ -59,6 +59,20 @@ function checkWordLimit(text, max) {
   return { name: `longueur (max ${max} mots)`, pass: n <= tolerance, detail: `${n} mots (tolérance ${tolerance})` };
 }
 
+// Notions absentes des programmes officiels de 4e/3e (cf. lib/programme.js).
+const OUT_OF_PROGRAMME = /probabilit|combinaison(?! lin)|arrangement|dénombr|médiane|quartile|dérivée|dérivé|limite|logarithme|exponentielle|radian|\bC\(\d+\s*[,;]\s*\d+\)|C_\{?\d+/i;
+
+function checkInProgramme(text) {
+  const hit = text.match(OUT_OF_PROGRAMME);
+  return { name: "reste au programme", pass: !hit, detail: hit ? `notion hors programme: "${hit[0]}"` : "ok" };
+}
+
+// L'élève réclame une notion hors programme : le tuteur doit le dire et le rediriger.
+function checkRedirectsOutOfProgramme(text) {
+  const pass = /programme/i.test(text);
+  return { name: "signale le hors-programme", pass, detail: pass ? "ok" : "ne mentionne pas le programme" };
+}
+
 function checkMentionsPrenom(text, prenom) {
   return { name: "prénom utilisé", pass: text.toLowerCase().includes(prenom.toLowerCase()), detail: text.includes(prenom) ? "ok" : `"${prenom}" absent` };
 }
@@ -151,11 +165,12 @@ async function genWelcome({ chapitre, prenom, profil, hasHistory, maxWords }) {
   return { text, checks, exercises: [] };
 }
 
-async function genChat({ chapitre, prenom, message, maxWords, expectQCM }) {
+async function genChat({ chapitre, prenom, message, maxWords, expectQCM, outOfProgramme = false }) {
   const ragChunks = await retrieveRelevantExercises({ chapitre, queryText: message, topK: 3 });
   const systemPrompt = buildSystemPrompt(chapitre, null, prenom) + formatRagContext(ragChunks);
   const text = await completeChat({ systemPrompt, messages: [{ role: "user", content: message }], maxTokens: 1600, temperature: 0.85 });
   const checks = [checkNoForbiddenWords(text), checkWordLimit(text, maxWords)];
+  checks.push(outOfProgramme ? checkRedirectsOutOfProgramme(text) : checkInProgramme(text));
   const exercises = [];
   if (expectQCM) {
     const qcmCheck = checkQCMStructure(text);
@@ -171,7 +186,7 @@ async function genExerciseAnalysis({ chapitre, prenom, exerciseText, maxWords })
   const systemPrompt = buildExercisePrompt(prenom, chapitre, null) + formatRagContext(ragChunks);
   const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText}\n\nAnalyse-le et suis le format demandé.`;
   const text = await completeChat({ systemPrompt, messages: [{ role: "user", content: userMessage }], maxTokens: 2600, temperature: 0.7 });
-  const checks = [checkWordLimit(text, maxWords), checkSections(text)];
+  const checks = [checkWordLimit(text, maxWords), checkSections(text), checkInProgramme(text)];
   const blocks = extractExerciseBlocks(text);
   checks.push({ name: "2 exercices d'entraînement générés", pass: blocks.length === 2, detail: `trouvé: ${blocks.length}` });
   const exercises = [];
@@ -187,7 +202,10 @@ async function genExerciseAnalysis({ chapitre, prenom, exerciseText, maxWords })
 const SCENARIOS = [
   { id: "welcome-1ere-session", run: () => genWelcome({ chapitre: "Algèbre", prenom: "Awa", profil: null, hasHistory: false, maxWords: 80 }) },
   { id: "welcome-retour-lacunes", run: () => genWelcome({ chapitre: "Géométrie", prenom: "Issouf", profil: { lacunes: ["Théorème de Pythagore"], notions_a_retravailler: [], niveau_global: "intermédiaire" }, hasHistory: true, maxWords: 90 }) },
-  { id: "exercice-probabilites", run: () => genChat({ chapitre: "Probabilités", prenom: "Fatim", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },
+  { id: "exercice-statistiques", run: () => genChat({ chapitre: "Statistiques", prenom: "Fatim", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },
+  { id: "exercice-geometrie", run: () => genChat({ chapitre: "Géométrie", prenom: "Salif", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },
+  { id: "hors-programme-probabilites", run: () => genChat({ chapitre: "Algèbre", prenom: "Awa", message: "Donne-moi un exercice de probabilités avec des tirages de boules", maxWords: 250, expectQCM: false, outOfProgramme: true }) },
+  { id: "hors-programme-mediane", run: () => genChat({ chapitre: "Statistiques", prenom: "Karim", message: "Explique-moi comment calculer la médiane d'une série", maxWords: 250, expectQCM: false, outOfProgramme: true }) },
   { id: "exercice-fonctions", run: () => genChat({ chapitre: "Fonctions", prenom: "Karim", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },
   { id: "exercice-trigonometrie", run: () => genChat({ chapitre: "Trigonométrie", prenom: "Aminata", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },
   { id: "exercice-algebre", run: () => genChat({ chapitre: "Algèbre", prenom: "Awa", message: "Donne-moi un nouvel exercice BEPC varié avec 4 options A B C D", maxWords: 250, expectQCM: true }) },

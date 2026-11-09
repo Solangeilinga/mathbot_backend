@@ -110,11 +110,22 @@ chapitre de `lib/rag.js` réellement discriminant plutôt que no-op.
 
 Répartition : Algèbre 22 · Géométrie 19 · Fonctions 18 · Trigonométrie 4 · Statistiques 3.
 
-*Limite assumée* : aucune des 5 sessions récupérées ne contient de question de
-Probabilités — ce chapitre n'a donc pas encore d'annale réelle indexée (mieux
-vaut l'absence de couverture qu'un faux exercice étiqueté "vraie annale"). Pas
-de session 2020 trouvée non plus (voir `scripts/insertRealSubjects.js` pour le
-détail de la recherche, y compris un faux-positif écarté après vérification).
+*Limite assumée* : pas de session 2020 trouvée (voir
+`scripts/insertRealSubjects.js` pour le détail de la recherche, y compris un
+faux-positif écarté après vérification).
+
+### Programme officiel (`lib/programme.js`)
+
+L'application suit le programme de mathématiques de la 4e et de la 3e publié par
+le ministère (fasoeducation.bf). Chaque prompt du tuteur reçoit la liste des
+notions officielles du chapitre en cours, ainsi que les notions **hors
+programme** à ne jamais utiliser. Ce cadrage est né d'un audit : le tuteur
+proposait des exercices de lycée (combinaisons dans des tirages de boules) dans
+un chapitre "Probabilités" qui n'existe pas au programme du BEPC — ni les
+probabilités, ni la médiane n'apparaissent dans les programmes de 4e/3e, ni dans
+les 5 sujets réels. Le chapitre a été retiré ; `npm run tutor:eval` vérifie
+désormais que les réponses restent au programme et que le tuteur redirige l'élève
+quand il réclame une notion hors programme.
 
 ### Évaluation du retrieval (`scripts/evalRag.js`)
 
