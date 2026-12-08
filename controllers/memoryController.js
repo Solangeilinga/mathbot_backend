@@ -47,7 +47,7 @@ async function updateMemory(req, res) {
   try {
     const profil = await generateMemory(req.user.id, chapitre.trim());
     if (!profil) {
-      return res.json({ message: "Pas assez d'échanges pour générer un profil.", profil: null });
+      return res.json({ message: "Profil récemment actualisé ou pas assez d'échanges pour le générer.", profil: null });
     }
     return res.json({ message: "Profil mis à jour !", profil });
   } catch (err) {
