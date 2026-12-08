@@ -168,7 +168,7 @@ async function activatePaidOrder(order, session) {
 
   return withTransaction(async (client, toPgSql) => {
     const locked = await client.query(
-      "SELECT * FROM payment_orders WHERE id = ? FOR UPDATE",
+      toPgSql("SELECT * FROM payment_orders WHERE id = ? FOR UPDATE"),
       [order.id]
     );
     const current = locked.rows[0];
