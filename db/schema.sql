@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS exam_results (
   chapitre      VARCHAR(100) NOT NULL,
   score         INTEGER NOT NULL,
   total         INTEGER NOT NULL,
-  percentage    INTEGER NOT NULL,
+  percentage   INTEGER NOT NULL,
   temps_restant INTEGER DEFAULT 0,
   created_at    TIMESTAMP DEFAULT NOW()
 );
@@ -91,3 +91,37 @@ CREATE TABLE IF NOT EXISTS exam_subjects (
   created_at TIMESTAMP DEFAULT NOW(),
   UNIQUE (session, chapitre)
 );
+
+-- ── Paiements et abonnements ──────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS payment_orders (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan_code           VARCHAR(30) NOT NULL CHECK (plan_code IN ('monthly', 'quarterly')),
+  amount              INTEGER NOT NULL CHECK (amount > 0),
+  currency            VARCHAR(3) NOT NULL DEFAULT 'XOF',
+  provider            VARCHAR(30) NOT NULL DEFAULT 'sebpay',
+  external_reference  VARCHAR(255) NOT NULL UNIQUE,
+  checkout_session_id VARCHAR(255) UNIQUE,
+  status              VARCHAR(20) NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'paid', 'failed')),
+  failure_reason      VARCHAR(500),
+  created_at          TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMP NOT NULL DEFAULT NOW(),
+  paid_at             TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user_created
+  ON payment_orders (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  payment_order_id TEXT NOT NULL UNIQUE REFERENCES payment_orders(id),
+  plan_code       VARCHAR(30) NOT NULL CHECK (plan_code IN ('monthly', 'quarterly')),
+  status          VARCHAR(20) NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active', 'cancelled', 'expired')),
+  starts_at       TIMESTAMP NOT NULL,
+  expires_at      TIMESTAMP NOT NULL,
+  created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_user_expiry
+  ON subscriptions (user_id, status, expires_at DESC);

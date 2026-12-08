@@ -2,9 +2,9 @@ name: Backend CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "fix/**", "feature/**", "redesign/**"]
   push:
-    branches: [main, "fix/**"]
+    branches: [main, "fix/**", "feature/**"]
 
 jobs:
   syntax:
