@@ -125,3 +125,29 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_subscriptions_user_expiry
   ON subscriptions (user_id, status, expires_at DESC);
+
+
+-- ── Mesure de consommation des fournisseurs IA ───────────────────────────────
+-- Aucun contenu de prompt/réponse n'est stocké ici : uniquement les métriques.
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id              BIGSERIAL PRIMARY KEY,
+  user_id         TEXT REFERENCES users(id) ON DELETE SET NULL,
+  feature         VARCHAR(60) NOT NULL,
+  provider        VARCHAR(30) NOT NULL,
+  model           VARCHAR(100) NOT NULL,
+  input_tokens    INTEGER,
+  output_tokens   INTEGER,
+  total_tokens    INTEGER,
+  input_chars     INTEGER,
+  output_chars    INTEGER,
+  image_count     INTEGER NOT NULL DEFAULT 0,
+  duration_ms     INTEGER,
+  status          VARCHAR(20) NOT NULL DEFAULT 'success'
+                  CHECK (status IN ('success', 'error')),
+  error_code      VARCHAR(100),
+  metadata        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user_created ON ai_usage_logs (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (feature, created_at DESC);
