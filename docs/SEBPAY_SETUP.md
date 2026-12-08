@@ -52,3 +52,7 @@ Exécuter \`npm run db:init\` après déploiement de cette branche. Le schéma a
 - Vérifier les scénarios rejet, paiement en attente, webhook renvoyé, retour utilisateur répété et expiration de session.
 - N'activer aucune fonctionnalité Premium payante avant d'avoir défini précisément ce qui reste gratuit et ce qui est réservé aux abonnés.
 - Les frais de collecte et de reversement doivent être pris en compte dans le calcul de marge.
+
+## Point de vigilance : disponibilité au Burkina Faso
+
+Au moment de l'intégration, la page SebPay des pays pris en charge affiche le Burkina Faso comme « Coming Soon », alors que la page des opérateurs liste Moov Money Burkina comme « Active ». Ces deux indications publiques ne sont pas cohérentes. Ne pas activer les clés live avant confirmation écrite de SebPay et un paiement sandbox concluant avec un numéro de test burkinabè.
