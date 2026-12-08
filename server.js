@@ -13,11 +13,11 @@ const progressionRoutes = require("./routes/progression");
 const examRoutes = require("./routes/exam");
 const subjectRoutes = require("./routes/subject");
 const exerciseRoutes = require("./routes/exercise");
+const billingRoutes = require("./routes/billing");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// ── Sécurité & CORS ──────────────────────────────────────────────────────────
 app.use(helmet());
 
 const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
@@ -27,7 +27,6 @@ const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
 app.use(
   cors({
     origin(origin, callback) {
-      // Autorise les requêtes sans origine (ex. curl, apps mobiles) et les origines listées
       if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
       return callback(new Error("Non autorisé par CORS."));
     },
@@ -35,9 +34,14 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: "15mb" })); // limite généreuse pour les images d'exercices en base64
+// SebPay signe le corps HTTP brut du webhook : conserver les octets avant JSON.parse.
+app.use(express.json({
+  limit: "15mb",
+  verify(req, res, buf) {
+    req.rawBody = Buffer.from(buf);
+  },
+}));
 
-// ── Routes ───────────────────────────────────────────────────────────────────
 app.get("/api/health", (req, res) => res.json({ status: "ok", time: new Date().toISOString() }));
 
 app.use("/api/auth", authRoutes);
@@ -48,11 +52,10 @@ app.use("/api/progression", progressionRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/subject", subjectRoutes);
 app.use("/api/exercise", exerciseRoutes);
+app.use("/api/billing", billingRoutes);
 
-// ── 404 ──────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({ error: "Route introuvable." }));
 
-// ── Gestionnaire d'erreurs global ───────────────────────────────────────────
 app.use((err, req, res, next) => {
   if (err.message === "Non autorisé par CORS.") {
     return res.status(403).json({ error: err.message });
@@ -63,5 +66,5 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`🦉 MathBot API en écoute sur http://localhost:${PORT}`);
+  console.log("🦉 MathBot API en écoute sur http://localhost:" + PORT);
 });
