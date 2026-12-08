@@ -29,13 +29,6 @@ async function welcome(req, res) {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  let profil = null;
-  try {
-    profil = premium && profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
-  } catch (err) {
-    console.warn("[chat/welcome] profil pédagogique JSON invalide :", err.message);
-  }
-
   const hasHistory = Number(histCount?.cnt || 0) > 2;
   const firstName = prenom ? ` ${prenom}` : "";
   const greetings = hasHistory
