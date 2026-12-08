@@ -3,6 +3,7 @@ const { queryOne, run } = require("../lib/db");
 const { buildExercisePrompt } = require("../lib/prompts");
 const { completeChat, analyzeImage, getGeminiClient, isRateLimitError } = require("../lib/ai");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
+const { usageRecorder } = require("../lib/aiUsage");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
@@ -44,6 +45,7 @@ async function analyze(req, res) {
       chapitre: chapitreNormalise,
       queryText: hasText ? exerciseText : chapitreNormalise,
       topK: 3,
+      onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
     });
     const systemPrompt = buildExercisePrompt(prenom, chapitreNormalise, profil) + formatRagContext(ragChunks);
     let reply = "";
@@ -58,6 +60,7 @@ async function analyze(req, res) {
         imageBase64,
         mimeType: imageType || "image/jpeg",
         prompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis" }),
       });
     } else {
       const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText.trim()}\n\nAnalyse-le et suis le format demandé.`;
@@ -66,6 +69,7 @@ async function analyze(req, res) {
         messages: [{ role: "user", content: userMessage }],
         maxTokens: 2600,
         temperature: 0.7,
+        onUsage: usageRecorder({ userId, feature: "exercise_text_correction" }),
       });
     }
 
