@@ -1,9 +1,17 @@
 // controllers/memoryController.js
 const { queryOne } = require("../lib/db");
 const { generateMemory } = require("../lib/memory");
+const { hasActiveSubscription } = require("../lib/subscription");
 
 async function getMemory(req, res) {
   try {
+    if (!(await hasActiveSubscription(req.user.id))) {
+      return res.json({
+        profil: null,
+        locked: true,
+        message: "Le profil pédagogique personnalisé est réservé aux abonnés Premium.",
+      });
+    }
     const user = await queryOne(
       "SELECT profil_pedagogique, profil_updated_at FROM users WHERE id = ?",
       [req.user.id]
@@ -28,6 +36,9 @@ async function getMemory(req, res) {
 }
 
 async function updateMemory(req, res) {
+  if (!(await hasActiveSubscription(req.user.id))) {
+    return res.status(403).json({ error: "Le profil pédagogique personnalisé est réservé aux abonnés Premium." });
+  }
   const { chapitre } = req.body;
   if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
     return res.status(400).json({ error: "Un chapitre valide est requis." });
