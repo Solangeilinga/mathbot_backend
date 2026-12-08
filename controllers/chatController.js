@@ -2,8 +2,10 @@
 const { query, queryOne, run } = require("../lib/db");
 const { v4: uuidv4 } = require("uuid");
 const { resolvePrenom } = require("../lib/user");
-const { buildSystemPrompt, buildWelcomeInstruction } = require("../lib/prompts");
+const { buildSystemPrompt } = require("../lib/prompts");
 const { streamChatText, isRateLimitError } = require("../lib/ai");
+const { usageRecorder } = require("../lib/aiUsage");
+const { hasActiveSubscription } = require("../lib/subscription");
 const { generateMemory } = require("../lib/memory");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 
@@ -13,15 +15,16 @@ async function welcome(req, res) {
   const userId = req.user.id;
   if (!chapitre) return res.status(400).json({ error: "chapitre requis." });
 
-  let prenom, histCount, profilRow;
+  let prenom, histCount, profilRow, premium;
   try {
-    [{ prenom }, histCount, profilRow] = await Promise.all([
+    [{ prenom }, histCount, profilRow, premium] = await Promise.all([
       resolvePrenom(userId, req.user),
       queryOne(
         "SELECT COUNT(*) as cnt FROM conversation_history WHERE user_id = ? AND chapitre = ?",
         [userId, chapitre]
       ),
       queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
+      hasActiveSubscription(userId),
     ]);
   } catch (err) {
     console.error("[chat/welcome] préparation:", err.message);
@@ -30,55 +33,40 @@ async function welcome(req, res) {
 
   let profil = null;
   try {
-    profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+    profil = premium && profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
   } catch (err) {
     console.warn("[chat/welcome] profil pédagogique JSON invalide :", err.message);
   }
 
   const hasHistory = Number(histCount?.cnt || 0) > 2;
-  const instruction = buildWelcomeInstruction(prenom, chapitre, profil, hasHistory);
-  const systemPrompt = buildSystemPrompt(chapitre, profil, prenom);
+  const firstName = prenom ? ` ${prenom}` : "";
+  const greetings = hasHistory
+    ? [
+        `Content de te retrouver${firstName} ! On reprend le chapitre « ${chapitre} » ? Tu peux revoir une notion, faire un exercice ou me poser une question.`,
+        `Te revoilà${firstName} ! Prêt à continuer « ${chapitre} » ? Choisis une notion à revoir ou un exercice pour t'entraîner.`,
+        `Bonjour${firstName} ! Ta prochaine séance sur « ${chapitre} » commence ici. On révise, on s'entraîne ou on reprend un point difficile ?`,
+      ]
+    : [
+        `Bonjour${firstName} ! Bienvenue sur MathBot. Aujourd'hui, nous allons travailler « ${chapitre} ». Tu peux commencer par une explication ou passer directement à un exercice.`,
+        `Salut${firstName} ! Je suis MathBot, ton compagnon pour les maths du BEPC. Pour « ${chapitre} », veux-tu revoir une notion ou essayer un exercice ?`,
+        `Bienvenue${firstName} ! On va avancer pas à pas sur « ${chapitre} ». Tu peux me demander une explication ou commencer par un exercice.`,
+      ];
+  const fullText = greetings[Math.floor(Math.random() * greetings.length)];
 
-  res.writeHead(200, {
+  res.set({
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "no-cache",
     "X-Content-Type-Options": "nosniff",
   });
-
-  let fullText = "";
-  try {
-    for await (const piece of streamChatText({
-      systemPrompt,
-      messages: [{ role: "user", content: instruction }],
-      maxTokens: 700,
-      temperature: 0.92,
-    })) {
-      if (res.destroyed) break;
-      fullText += piece;
-      res.write(piece);
-    }
-  } catch (err) {
-    console.error("[chat/welcome] stream:", err.message);
-    if (!res.destroyed) {
-      const fallback = prenom
-        ? `Bonjour ${prenom} ! Je suis MathBot, prêt à travailler "${chapitre}" avec toi 😊`
-        : `Bonjour ! Prêt à travailler "${chapitre}" ensemble 😊`;
-      res.write(fallback);
-      fullText = fallback;
-    }
-  }
-
-  if (!res.destroyed) res.end();
+  res.send(fullText);
 
   try {
-    if (fullText.trim()) {
-      await run(
-        "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'assistant', ?)",
-        [userId, chapitre, fullText]
-      );
-    }
+    await run(
+      "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'assistant', ?)",
+      [userId, chapitre, fullText]
+    );
   } catch (err) {
-    console.error("[chat/welcome] post-traitement:", err.message);
+    console.error("[chat/welcome] sauvegarde:", err.message);
   }
 }
 
@@ -93,9 +81,9 @@ async function sendMessage(req, res) {
 
   const messageNormalise = message.trim();
   const chapitreNormalise = chapitre.trim();
-  let prenom, historyRows, profilRow, ragChunks;
+  let prenom, historyRows, profilRow, ragChunks, premium;
   try {
-    [{ prenom }, historyRows, profilRow, ragChunks] = await Promise.all([
+    [{ prenom }, historyRows, profilRow, ragChunks, premium] = await Promise.all([
       resolvePrenom(userId, req.user),
       query(
         `SELECT role, content
@@ -110,7 +98,13 @@ async function sendMessage(req, res) {
         [userId, chapitreNormalise]
       ),
       queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
-      retrieveRelevantExercises({ chapitre: chapitreNormalise, queryText: messageNormalise, topK: 3 }),
+      retrieveRelevantExercises({
+        chapitre: chapitreNormalise,
+        queryText: messageNormalise,
+        topK: 3,
+        onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
+      }),
+      hasActiveSubscription(userId),
     ]);
   } catch (err) {
     console.error("[chat/message] préparation:", err.message);
@@ -149,6 +143,7 @@ async function sendMessage(req, res) {
         { role: "user", content: messageNormalise }],
       maxTokens: 1600,
       temperature: 0.85,
+      onUsage: usageRecorder({ userId, feature: "chat_message" }),
     })) {
       if (res.destroyed) break;
       fullText += piece;
