@@ -4,6 +4,7 @@ const { buildExercisePrompt } = require("../lib/prompts");
 const { completeChat, analyzeImage, getGeminiClient, isRateLimitError } = require("../lib/ai");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 const { usageRecorder } = require("../lib/aiUsage");
+const { hasActiveSubscription } = require("../lib/subscription");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
@@ -31,11 +32,14 @@ async function analyze(req, res) {
   }
 
   try {
-    const userRow = await queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]);
+    const [userRow, premium] = await Promise.all([
+      queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]),
+      hasActiveSubscription(userId),
+    ]);
     const prenom = userRow?.prenom && userRow.prenom !== "undefined" ? userRow.prenom : "toi";
     let profil = null;
     try {
-      profil = userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
+      profil = premium && userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
     } catch (err) {
       console.warn("[exercise/analyze] profil pédagogique JSON invalide :", err.message);
     }
