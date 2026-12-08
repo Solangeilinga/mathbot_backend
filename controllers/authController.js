@@ -7,16 +7,24 @@ const { signToken } = require("../middlewares/auth");
 const CHAPITRES = ["Algèbre", "Fonctions", "Géométrie", "Trigonométrie", "Statistiques"];
 
 async function register(req, res) {
-  const { nom, prenom, email, password } = req.body;
-  if (!nom || !prenom || !email || !password) {
+  const nom = typeof req.body.nom === "string" ? req.body.nom.trim() : "";
+  const prenom = typeof req.body.prenom === "string" ? req.body.prenom.trim() : "";
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = req.body.password;
+
+  if (!nom || !prenom || !email || typeof password !== "string") {
     return res.status(400).json({ error: "Tous les champs sont requis." });
   }
-  if (password.length < 6) {
-    return res.status(400).json({ error: "Mot de passe trop court (min 6 caractères)." });
+  if (nom.length > 100 || prenom.length > 100 || email.length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: "Vérifie le nom, le prénom et l'adresse e-mail." });
+  }
+  if (password.length < 6 || Buffer.byteLength(password, "utf8") > 72) {
+    return res.status(400).json({ error: "Le mot de passe doit contenir au moins 6 caractères et ne pas dépasser 72 octets." });
   }
 
   try {
-    const existing = await queryOne("SELECT id FROM users WHERE email = ?", [email]);
+    const existing = await queryOne("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", [email]);
     if (existing) return res.status(409).json({ error: "Cet email est déjà utilisé." });
 
     const hash = await bcrypt.hash(password, 12);
@@ -44,19 +52,23 @@ async function register(req, res) {
       user: { id: userId, nom, prenom, email, xp: 0, niveau: 1 },
     });
   } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Cet email est déjà utilisé." });
+    }
     console.error("[auth/register]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
   }
 }
 
 async function login(req, res) {
-  const { email, password } = req.body;
-  if (!email || !password) {
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = req.body.password;
+  if (!email || typeof password !== "string" || !password) {
     return res.status(400).json({ error: "Email et mot de passe requis." });
   }
 
   try {
-    const user = await queryOne("SELECT * FROM users WHERE email = ?", [email]);
+    const user = await queryOne("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", [email]);
     if (!user) return res.status(401).json({ error: "Email ou mot de passe incorrect." });
 
     const match = await bcrypt.compare(password, user.password);
