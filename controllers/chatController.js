@@ -9,7 +9,7 @@ const { hasActiveSubscription } = require("../lib/subscription");
 const { generateMemory } = require("../lib/memory");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 
-// GET /api/chat/welcome?chapitre=... — message de bienvenue en streaming
+// GET /api/chat/welcome?chapitre=... — message de bienvenue sans appel IA
 async function welcome(req, res) {
   const chapitre = req.query.chapitre;
   const userId = req.user.id;
