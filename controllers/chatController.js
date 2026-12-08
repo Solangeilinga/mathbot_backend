@@ -15,16 +15,14 @@ async function welcome(req, res) {
   const userId = req.user.id;
   if (!chapitre) return res.status(400).json({ error: "chapitre requis." });
 
-  let prenom, histCount, profilRow, premium;
+  let prenom, histCount;
   try {
-    [{ prenom }, histCount, profilRow, premium] = await Promise.all([
+    [{ prenom }, histCount] = await Promise.all([
       resolvePrenom(userId, req.user),
       queryOne(
         "SELECT COUNT(*) as cnt FROM conversation_history WHERE user_id = ? AND chapitre = ?",
         [userId, chapitre]
       ),
-      queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
-      hasActiveSubscription(userId),
     ]);
   } catch (err) {
     console.error("[chat/welcome] préparation:", err.message);
@@ -98,12 +96,14 @@ async function sendMessage(req, res) {
         [userId, chapitreNormalise]
       ),
       queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
-      retrieveRelevantExercises({
-        chapitre: chapitreNormalise,
-        queryText: messageNormalise,
-        topK: 3,
-        onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
-      }),
+      /\b(exercice|exercices|qcm|annale|annales|sujet|entra[iî]nement|entra[iî]ne-moi)\b/i.test(messageNormalise)
+        ? retrieveRelevantExercises({
+            chapitre: chapitreNormalise,
+            queryText: messageNormalise,
+            topK: 3,
+            onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
+          })
+        : Promise.resolve([]),
       hasActiveSubscription(userId),
     ]);
   } catch (err) {
