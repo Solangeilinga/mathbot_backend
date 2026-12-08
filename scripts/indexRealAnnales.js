@@ -27,6 +27,7 @@ const pool = connectionString
     });
 
 async function embed(text) {
+  const startedAt = Date.now();
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY manquant — requis pour indexer les annales (RAG).");
 
@@ -44,6 +45,21 @@ async function embed(text) {
   );
   const data = await res.json();
   if (data.error) throw new Error(data.error.message);
+  const usage = data.usageMetadata || {};
+  try {
+    await pool.query(
+      `INSERT INTO ai_usage_logs
+       (feature, provider, model, input_tokens, output_tokens, total_tokens, duration_ms, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+      [
+        "rag_indexing", "gemini", "gemini-embedding-001",
+        usage.promptTokenCount ?? null, 0, usage.promptTokenCount ?? null,
+        Date.now() - startedAt, JSON.stringify({ source: "annales_index_script" }),
+      ]
+    );
+  } catch (logError) {
+    console.warn("⚠️ Impossible d'enregistrer la consommation d'indexation :", logError.message);
+  }
   return data.embedding.values;
 }
 
