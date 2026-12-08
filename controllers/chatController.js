@@ -1,5 +1,6 @@
 // controllers/chatController.js
 const { query, queryOne, run } = require("../lib/db");
+const { v4: uuidv4 } = require("uuid");
 const { resolvePrenom } = require("../lib/user");
 const { buildSystemPrompt, buildWelcomeInstruction } = require("../lib/prompts");
 const { streamChatText, isRateLimitError } = require("../lib/ai");
@@ -174,10 +175,13 @@ async function sendMessage(req, res) {
         [userId, chapitreNormalise, fullText]
       );
     }
-    await run("UPDATE progression SET sessions = sessions + 1 WHERE user_id = ? AND chapitre = ?", [
-      userId,
-      chapitreNormalise,
-    ]);
+    await run(
+      `INSERT INTO progression (id, user_id, chapitre, sessions)
+       VALUES (?, ?, ?, 1)
+       ON CONFLICT (user_id, chapitre)
+       DO UPDATE SET sessions = progression.sessions + 1`,
+      [uuidv4(), userId, chapitreNormalise]
+    );
 
     const count = await queryOne(
       "SELECT COUNT(*) as cnt FROM conversation_history WHERE user_id = ? AND chapitre = ? AND role = 'assistant'",
