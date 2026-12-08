@@ -2,6 +2,7 @@
 const { query, queryOne } = require("../lib/db");
 const { completeChat, isRateLimitError } = require("../lib/ai");
 const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
+const { usageRecorder } = require("../lib/aiUsage");
 
 async function listSessions(req, res) {
   try {
@@ -59,6 +60,7 @@ async function correctSubject(req, res) {
       messages: [{ role: "user", content: userMsg }],
       maxTokens: 2600,
       temperature: 0.7,
+      onUsage: usageRecorder({ userId: req.user.id, feature: "annales_correction" }),
     });
 
     const noteMatch = correction.match(/(\d+(?:[.,]\d+)?)\s*\/\s*20/);
