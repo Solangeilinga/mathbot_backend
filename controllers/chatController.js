@@ -113,7 +113,7 @@ async function sendMessage(req, res) {
 
   let profil = null;
   try {
-    profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+    profil = premium && profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
   } catch (err) {
     console.warn("[chat/message] profil pédagogique JSON invalide :", err.message);
   }
