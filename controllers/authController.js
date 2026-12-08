@@ -1,7 +1,7 @@
 // controllers/authController.js
 const bcrypt = require("bcryptjs");
 const { v4: uuidv4 } = require("uuid");
-const { queryOne, run } = require("../lib/db");
+const { queryOne, withTransaction } = require("../lib/db");
 const { signToken } = require("../middlewares/auth");
 
 const CHAPITRES = ["Algèbre", "Fonctions", "Géométrie", "Trigonométrie", "Statistiques"];
@@ -30,22 +30,25 @@ async function register(req, res) {
     const hash = await bcrypt.hash(password, 12);
     const userId = uuidv4();
 
-    await run("INSERT INTO users (id, nom, prenom, email, password) VALUES (?, ?, ?, ?, ?)", [
-      userId,
-      nom,
-      prenom,
-      email,
-      hash,
-    ]);
-
-    for (const ch of CHAPITRES) {
-      await run(
-        "INSERT INTO progression (id, user_id, chapitre) VALUES (?, ?, ?) ON CONFLICT (user_id, chapitre) DO NOTHING",
-        [uuidv4(), userId, ch]
-      );
-    }
-
+    // Crée le token avant la transaction : une configuration JWT absente
+    // ne doit pas laisser un compte créé sans réponse exploitable.
     const token = signToken({ id: userId, email, nom, prenom });
+
+    // Le compte et ses cinq lignes de progression forment une seule opération.
+    // En cas d'échec, PostgreSQL annule l'ensemble et évite un compte incomplet.
+    await withTransaction(async (client, toPgSql) => {
+      await client.query(
+        toPgSql("INSERT INTO users (id, nom, prenom, email, password) VALUES (?, ?, ?, ?, ?)"),
+        [userId, nom, prenom, email, hash]
+      );
+
+      for (const ch of CHAPITRES) {
+        await client.query(
+          toPgSql("INSERT INTO progression (id, user_id, chapitre) VALUES (?, ?, ?) ON CONFLICT (user_id, chapitre) DO NOTHING"),
+          [uuidv4(), userId, ch]
+        );
+      }
+    });
     return res.status(201).json({
       message: "Compte créé !",
       token,
