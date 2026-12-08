@@ -36,15 +36,15 @@ async function getMemory(req, res) {
 }
 
 async function updateMemory(req, res) {
-  if (!(await hasActiveSubscription(req.user.id))) {
-    return res.status(403).json({ error: "Le profil pédagogique personnalisé est réservé aux abonnés Premium." });
-  }
   const { chapitre } = req.body;
   if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
     return res.status(400).json({ error: "Un chapitre valide est requis." });
   }
 
   try {
+    if (!(await hasActiveSubscription(req.user.id))) {
+      return res.status(403).json({ error: "Le profil pédagogique personnalisé est réservé aux abonnés Premium." });
+    }
     const profil = await generateMemory(req.user.id, chapitre.trim());
     if (!profil) {
       return res.json({ message: "Profil récemment actualisé ou pas assez d'échanges pour le générer.", profil: null });
