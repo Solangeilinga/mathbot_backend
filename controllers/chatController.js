@@ -8,6 +8,7 @@ const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
 const { generateMemory } = require("../lib/memory");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
+const { fitChatContext } = require("../lib/chatContext");
 
 // GET /api/chat/welcome?chapitre=... — message de bienvenue sans appel IA
 async function welcome(req, res) {
@@ -111,6 +112,13 @@ async function sendMessage(req, res) {
     console.warn("[chat/message] profil pédagogique JSON invalide :", err.message);
   }
   const systemPrompt = buildSystemPrompt(chapitreNormalise, profil, prenom) + formatRagContext(ragChunks);
+  const chatContext = fitChatContext({
+    systemPrompt,
+    messages: [
+      ...historyRows.map((m) => ({ role: m.role, content: m.content })),
+      { role: "user", content: messageNormalise },
+    ],
+  });
 
   try {
     await run(
@@ -131,9 +139,8 @@ async function sendMessage(req, res) {
   let fullText = "";
   try {
     for await (const piece of streamChatText({
-      systemPrompt,
-      messages: [...historyRows.map((m) => ({ role: m.role, content: m.content })),
-        { role: "user", content: messageNormalise }],
+      systemPrompt: chatContext.systemPrompt,
+      messages: chatContext.messages,
       maxTokens: 1600,
       temperature: 0.85,
       onUsage: usageRecorder({ userId, feature: "chat_message", reservationId: req.aiCreditReservation?.id }),
