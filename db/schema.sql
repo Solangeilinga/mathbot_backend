@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
   image_count     INTEGER NOT NULL DEFAULT 0,
   duration_ms     INTEGER,
   status          VARCHAR(20) NOT NULL DEFAULT 'success'
-                  CHECK (status IN ('success', 'error')),
+                  CHECK (status IN ('success', 'partial', 'error')),
   error_code      VARCHAR(100),
   metadata        JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at      TIMESTAMP NOT NULL DEFAULT NOW()
