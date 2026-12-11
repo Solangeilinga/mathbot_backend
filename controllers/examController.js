@@ -154,7 +154,7 @@ async function getHistoryByChapitre(req, res) {
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
     const results = await query(
-      `SELECT chapitre, score, total, percentage, temps_restant, created_at
+      `SELECT chapitre, score, total, percentage, temps_restant, verified, created_at
        FROM exam_results WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC LIMIT 20`,
       [req.user.id, chapitre]
     );
