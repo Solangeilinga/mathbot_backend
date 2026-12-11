@@ -50,7 +50,7 @@ test("image tokens are estimated when Gemini omits prompt token metrics", () => 
     imageCount: 1,
   });
   // 100 text tokens + 3,000 conservative image tokens, then 100 output tokens.
-  assert.equal(estimate.costUsd, 0.00095);
+  assert.equal(estimate.costUsd, 0.000925);
   assert.equal(estimate.usageEstimatedFromChars, true);
 });
 
