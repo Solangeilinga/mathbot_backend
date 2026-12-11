@@ -6,6 +6,7 @@ const {
   getMonthlyAllowance,
   estimateReservationCredits,
 } = require("../lib/aiCredits");
+const { estimateAiCost } = require("../lib/aiPricing");
 
 test("monthly period is anchored to the first day in UTC", () => {
   assert.equal(currentPeriodStart(new Date("2026-12-11T23:59:59.000Z")), "2026-12-01");
@@ -27,4 +28,28 @@ test("AI operations reserve a positive amount before execution", () => {
   assert.ok(estimateReservationCredits({ feature: "chat_message", inputChars: 500, maxOutputTokens: 1600 }) > 0);
   assert.ok(estimateReservationCredits({ feature: "text_to_speech", inputChars: 100, maxOutputTokens: 0 }) > 0);
   assert.ok(estimateReservationCredits({ feature: "exercise_analysis", inputChars: 0, maxOutputTokens: 2600, imageCount: 1 }) > 0);
+});
+
+test("provider costs fall back to character-based token estimates when usage metrics are missing", () => {
+  const estimate = estimateAiCost({
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    inputChars: 350,
+    outputChars: 350,
+  });
+  assert.equal(estimate.costUsd, 0.000104);
+  assert.equal(estimate.usageEstimatedFromChars, true);
+});
+
+test("provider token metrics take precedence over character estimates", () => {
+  const estimate = estimateAiCost({
+    provider: "groq",
+    model: "openai/gpt-oss-120b",
+    inputTokens: 1000,
+    outputTokens: 200,
+    inputChars: 350,
+    outputChars: 350,
+  });
+  assert.equal(estimate.costUsd, 0.000472);
+  assert.equal(estimate.usageEstimatedFromChars, false);
 });
