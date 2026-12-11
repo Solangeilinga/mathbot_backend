@@ -155,6 +155,7 @@ async function sendMessage(req, res) {
         chapitre: chapitreNormalise,
         queryText: messageNormalise,
         topK: 3,
+        signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
       })
     : [];
@@ -190,6 +191,7 @@ async function sendMessage(req, res) {
       messages: chatContext.messages,
       maxTokens: 1600,
       temperature: 0.85,
+      signal: req.aiAbortSignal,
       onUsage: usageRecorder({ userId, feature: "chat_message", reservationId: req.aiCreditReservation?.id }),
     })) {
       if (res.destroyed) break;
@@ -208,6 +210,9 @@ async function sendMessage(req, res) {
   }
 
   if (!res.destroyed) res.end();
+
+  // Ne pas incrémenter la progression ni lancer la mémoire si l'élève a quitté la page.
+  if (req.aiAbortSignal?.aborted || res.destroyed) return;
 
   // Post-traitement une fois le flux terminé : sauvegarde + progression + mémoire
   try {
