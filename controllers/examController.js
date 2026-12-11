@@ -1,6 +1,38 @@
 // controllers/examController.js
 const { v4: uuidv4 } = require("uuid");
 const { query, queryOne, run, withTransaction } = require("../lib/db");
+const { hasActiveSubscription } = require("../lib/subscription");
+const { getLatestSession } = require("./subjectController");
+
+
+async function startDemo(req, res) {
+  const userId = req.user.id;
+  const { session } = req.body || {};
+  if (typeof session !== "string" || !session.trim() || session.length > 50) {
+    return res.status(400).json({ error: "Session d'examen invalide." });
+  }
+  try {
+    if (await hasActiveSubscription(userId)) {
+      return res.json({ allowed: true, isPremium: true });
+    }
+    const latestSession = await getLatestSession();
+    if (session !== latestSession) {
+      return res.status(403).json({ error: "La démonstration gratuite doit utiliser la session la plus récente.", code: "PREMIUM_REQUIRED" });
+    }
+    const result = await query(
+      `INSERT INTO free_exam_demo_uses (user_id, exam_session)
+       VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING RETURNING user_id`,
+      [userId, session]
+    );
+    if (!result.length) {
+      return res.status(403).json({ error: "Tu as déjà utilisé ta démonstration gratuite. Passe à Premium pour accéder aux simulations complètes.", code: "FREE_DEMO_ALREADY_USED" });
+    }
+    return res.json({ allowed: true, isPremium: false, demo: "started" });
+  } catch (err) {
+    console.error("[exam/demo/start]", err.message);
+    return res.status(500).json({ error: "Impossible de démarrer la démonstration pour le moment." });
+  }
+}
 
 async function saveResults(req, res) {
   const { chapitre, score, total, temps } = req.body;
@@ -150,4 +182,4 @@ async function getStats(req, res) {
   }
 }
 
-module.exports = { saveResults, getHistory, getHistoryByChapitre, getStats };
+module.exports = { startDemo, saveResults, getHistory, getHistoryByChapitre, getStats };
