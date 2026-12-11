@@ -151,3 +151,8 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
 CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage_logs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user_created ON ai_usage_logs (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (feature, created_at DESC);
+
+-- Estimation de coût (USD) : NULL lorsque le tarif ou l'usage n'est pas connu.
+ALTER TABLE ai_usage_logs
+  ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
+
