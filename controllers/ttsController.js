@@ -68,12 +68,13 @@ async function geminiTTS(text) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Pas de clé Gemini");
 
+  const prompt = `Lis ce texte en français avec une voix pédagogique et bienveillante : "${text}"`;
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [
-        { parts: [{ text: `Lis ce texte en français avec une voix pédagogique et bienveillante : "${text}"` }] },
+        { parts: [{ text: prompt }] },
       ],
       generationConfig: {
         responseModalities: ["AUDIO"],
@@ -88,8 +89,16 @@ async function geminiTTS(text) {
   if (!inline?.data) throw new Error("Pas d'audio Gemini");
 
   const rate = Number(/rate=(\d+)/i.exec(inline.mimeType || "")?.[1]) || 24000;
-  const wav = pcmToWav(Buffer.from(inline.data, "base64"), rate);
-  return { audio: wav.toString("base64"), mime: "audio/wav" };
+  const pcm = Buffer.from(inline.data, "base64");
+  const wav = pcmToWav(pcm, rate);
+  const audioDurationSeconds = pcm.length / (rate * 2);
+  return {
+    audio: wav.toString("base64"),
+    mime: "audio/wav",
+    inputChars: prompt.length,
+    inputTokens: Math.ceil(prompt.length / 4),
+    outputTokens: Math.ceil(audioDurationSeconds * 25),
+  };
 }
 
 async function synthesize(req, res) {
@@ -114,7 +123,9 @@ async function synthesize(req, res) {
         reservationId: req.aiCreditReservation?.id,
         provider: "elevenlabs",
         model: "eleven_flash_v2_5",
-        inputChars: clean.length,
+        inputChars,
+        inputTokens,
+        outputTokens,
         durationMs: Date.now() - startedAt,
         metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
       });
@@ -138,7 +149,7 @@ async function synthesize(req, res) {
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      const { audio, mime } = await geminiTTS(clean);
+      const { audio, mime, inputChars, inputTokens, outputTokens } = await geminiTTS(clean);
       await recordAiUsage({
         userId: req.user.id,
         feature: "text_to_speech",
