@@ -199,6 +199,9 @@ CREATE TABLE IF NOT EXISTS ai_credit_reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
   ON ai_credit_reservations (created_at) WHERE status = 'pending';
+-- Permet de régulariser un usage IA reçu après la fermeture prématurée de la réponse.
+ALTER TABLE ai_credit_reservations
+  ADD COLUMN IF NOT EXISTS settled_with_reserved BOOLEAN NOT NULL DEFAULT FALSE;
 
 
 -- QCM d'entraînement générés et corrigés côté serveur.
