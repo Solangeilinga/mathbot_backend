@@ -123,9 +123,7 @@ async function synthesize(req, res) {
         reservationId: req.aiCreditReservation?.id,
         provider: "elevenlabs",
         model: "eleven_flash_v2_5",
-        inputChars,
-        inputTokens,
-        outputTokens,
+        inputChars: clean.length,
         durationMs: Date.now() - startedAt,
         metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
       });
@@ -156,7 +154,9 @@ async function synthesize(req, res) {
         reservationId: req.aiCreditReservation?.id,
         provider: "gemini",
         model: GEMINI_TTS_MODEL,
-        inputChars: clean.length,
+        inputChars,
+        inputTokens,
+        outputTokens,
         durationMs: Date.now() - startedAt,
         metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
       });
