@@ -79,7 +79,7 @@ async function correctSubject(req, res) {
     // Ne jamais laisser le client choisir librement le contenu d'une ancienne annale.
     // Le texte doit correspondre à un sujet réellement stocké dans la base.
     const storedSubject = await queryOne(
-      "SELECT id, session, chapitre FROM exam_subjects WHERE sujet = ?",
+      "SELECT id, session, chapitre FROM exam_subjects WHERE BTRIM(sujet) = ?",
       [sujet.trim()]
     );
     if (!storedSubject) {
