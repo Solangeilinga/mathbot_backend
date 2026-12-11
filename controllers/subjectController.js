@@ -3,11 +3,27 @@ const { query, queryOne } = require("../lib/db");
 const { completeChat, isRateLimitError } = require("../lib/ai");
 const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
 const { usageRecorder } = require("../lib/aiUsage");
+const { hasActiveSubscription } = require("../lib/subscription");
+
+
+function extractSessionYear(value) {
+  const match = String(value || "").match(/(?:19|20)\\d{2}/);
+  return match ? Number(match[0]) : 0;
+}
+
+async function getLatestSession() {
+  const rows = await query("SELECT DISTINCT session FROM exam_subjects");
+  return rows.map((row) => row.session)
+    .sort((a, b) => extractSessionYear(b) - extractSessionYear(a) || String(b).localeCompare(String(a)))[0] || null;
+}
 
 async function listSessions(req, res) {
   try {
     const sessions = await query("SELECT DISTINCT session FROM exam_subjects ORDER BY session DESC");
-    return res.json({ sessions: sessions.map((s) => s.session) });
+    const premium = await hasActiveSubscription(req.user.id);
+    const latestSession = await getLatestSession();
+    const visibleSessions = premium ? sessions : sessions.filter((s) => s.session === latestSession);
+    return res.json({ sessions: visibleSessions.map((s) => s.session), latestSession, isPremium: premium });
   } catch (err) {
     console.error("[subject/listSessions]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
@@ -17,6 +33,11 @@ async function listSessions(req, res) {
 async function listSubjectsBySession(req, res) {
   const session = decodeURIComponent(req.params.session);
   try {
+    const premium = await hasActiveSubscription(req.user.id);
+    const latestSession = await getLatestSession();
+    if (!premium && session !== latestSession) {
+      return res.status(403).json({ error: "Les annales des sessions précédentes sont réservées à Premium.", code: "PREMIUM_REQUIRED" });
+    }
     const subjects = await query(
       "SELECT id, session, chapitre FROM exam_subjects WHERE session = ? ORDER BY chapitre",
       [session]
@@ -32,6 +53,11 @@ async function getSubject(req, res) {
   const session = decodeURIComponent(req.params.session);
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
+    const premium = await hasActiveSubscription(req.user.id);
+    const latestSession = await getLatestSession();
+    if (!premium && session !== latestSession) {
+      return res.status(403).json({ error: "Les annales des sessions précédentes sont réservées à Premium.", code: "PREMIUM_REQUIRED" });
+    }
     const subject = await queryOne(
       "SELECT id, session, chapitre, sujet FROM exam_subjects WHERE session = ? AND chapitre = ?",
       [session, chapitre]
@@ -80,4 +106,4 @@ async function correctSubject(req, res) {
   }
 }
 
-module.exports = { listSessions, listSubjectsBySession, getSubject, correctSubject };
+module.exports = { listSessions, listSubjectsBySession, getSubject, correctSubject, getLatestSession };
