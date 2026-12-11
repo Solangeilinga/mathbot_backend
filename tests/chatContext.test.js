@@ -51,3 +51,17 @@ test("chat context preserves short prompts and complete history unchanged", () =
   assert.equal(fitted.systemPrompt, "Tu es MathBot.");
   assert.deepEqual(fitted.messages, messages);
 });
+
+test("chat context respects a smaller request-specific reservation", () => {
+  const fitted = fitChatContext({
+    systemPrompt: "system-" + "s".repeat(300),
+    messages: [
+      { role: "assistant", content: "history-" + "h".repeat(500) },
+      { role: "user", content: "current question" },
+    ],
+    maxInputChars: 200,
+  });
+
+  assert.ok(fitted.inputChars <= 200);
+  assert.equal(fitted.messages.at(-1).content, "current question");
+});
