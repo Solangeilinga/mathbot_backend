@@ -260,33 +260,17 @@ SÉCURITÉ DE CORRECTION :
 }
 
 async function saveResults(req, res) {
-  // Ancien endpoint conservé temporairement pour compatibilité.
-  // Les scores envoyés par le navigateur ne sont jamais certifiés ni récompensés.
-  const { chapitre, score, total, temps, mode = "annale", session } = req.body || {};
-  if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100 ||
-      !Number.isInteger(score) || !Number.isInteger(total) || total <= 0 || score < 0 || score > total ||
-      !["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim()) {
-    return res.status(400).json({ error: "Résultat invalide." });
-  }
-  const percentage = Math.round((score / total) * 100);
-  try {
-    await query(
-      "INSERT INTO exam_results (user_id, chapitre, score, total, percentage, temps_restant, verified) VALUES (?, ?, ?, ?, ?, ?, FALSE)",
-      [req.user.id, chapitre.trim(), score, total, percentage, Number.isInteger(temps) && temps >= 0 ? temps : 0]
-    );
-    const user = await queryOne("SELECT xp, niveau FROM users WHERE id = ?", [req.user.id]);
-    return res.json({ verified: false, score: percentage, xpGagne: 0, totalXP: user?.xp ?? 0, niveau: user?.niveau ?? 1, message: "Résultat conservé à titre indicatif ; aucun XP attribué." });
-  } catch (err) {
-    console.error("[exam/results]", err.message);
-    return res.status(500).json({ error: "Erreur serveur." });
-  }
+  return res.status(410).json({
+    error: "Cette ancienne méthode d'enregistrement n'est plus disponible. Démarre une tentative d'examen pour obtenir une correction et un résultat validés par le serveur.",
+    code: "SERVER_ATTEMPT_REQUIRED",
+  });
 }
 
 async function getHistory(req, res) {
   try {
     const results = await query(
       `SELECT chapitre, score, total, percentage, temps_restant, verified, created_at
-       FROM exam_results WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`,
+       FROM exam_results WHERE user_id = ? AND verified = TRUE ORDER BY created_at DESC LIMIT 20`,
       [req.user.id]
     );
     return res.json({ history: results });
@@ -301,7 +285,7 @@ async function getHistoryByChapitre(req, res) {
   try {
     const results = await query(
       `SELECT chapitre, score, total, percentage, temps_restant, verified, created_at
-       FROM exam_results WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC LIMIT 20`,
+       FROM exam_results WHERE user_id = ? AND chapitre = ? AND verified = TRUE ORDER BY created_at DESC LIMIT 20`,
       [req.user.id, chapitre]
     );
     return res.json({ history: results });
