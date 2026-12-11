@@ -6,15 +6,11 @@ const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
 
 
-function extractSessionYear(value) {
-  const match = String(value || "").match(/(?:19|20)[0-9]{2}/);
-  return match ? Number(match[0]) : 0;
-}
+const { sortSessionsNewestFirst } = require("../lib/sessionUtils");
 
 async function getLatestSession() {
   const rows = await query("SELECT DISTINCT session FROM exam_subjects");
-  return rows.map((row) => row.session)
-    .sort((a, b) => extractSessionYear(b) - extractSessionYear(a) || String(b).localeCompare(String(a)))[0] || null;
+  return sortSessionsNewestFirst(rows.map((row) => row.session))[0] || null;
 }
 
 async function listSessions(req, res) {
