@@ -36,3 +36,20 @@ Les règles historiques sont conservées :
 - Tester la démo gratuite avec plusieurs requêtes simultanées.
 - Tester les erreurs fournisseur IA et la régularisation des crédits.
 - Faire un test fonctionnel dans le navigateur sur ordinateur et mobile.
+
+
+## QCM d'entraînement vérifiés
+
+Le tuteur et l'analyseur peuvent proposer un QCM dédié, créé avec `POST /api/exercise/quiz`.
+
+- Le serveur génère la question, les quatre options, la bonne réponse et l'explication.
+- Seules la question et les options sont renvoyées au navigateur ; la réponse correcte et l'explication restent en base jusqu'à la soumission.
+- La question est liée au compte et au chapitre, et expire après deux heures.
+- `POST /api/exercise/quiz/:quizId/answer` verrouille la ligne en transaction, vérifie l'utilisateur, l'expiration et le statut.
+- Une bonne réponse rapporte 20 XP ; une mauvaise réponse rapporte 5 XP pour encourager l'effort.
+- Le journal `exercices_log` est marqué `verified = true` uniquement pour cette correction serveur.
+- La progression, le journal et le total XP sont mis à jour dans la même transaction.
+
+Le QCM est généré et sa clé de réponse est conservée côté serveur, mais la génération et la correction reposent encore sur un modèle IA. `verified` signifie donc que la réponse soumise a été comparée à la clé stockée par le serveur ; cela ne garantit pas qu'un enseignant humain a validé la question ou que le modèle n'a commis aucune erreur mathématique.
+
+Les QCM créés directement dans le texte libre du chat ou dans l'ancienne section d'entraînement de l'analyseur ne sont pas récompensés. Les XP ne sont attribués que via le nouveau flux dédié.
