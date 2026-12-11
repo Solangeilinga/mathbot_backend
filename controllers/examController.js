@@ -1,136 +1,269 @@
 // controllers/examController.js
 const { v4: uuidv4 } = require("uuid");
-const { query, queryOne, run, withTransaction } = require("../lib/db");
+const { query, queryOne, withTransaction } = require("../lib/db");
 const { hasActiveSubscription } = require("../lib/subscription");
 const { getLatestSession } = require("./subjectController");
+const { completeChat, isRateLimitError } = require("../lib/ai");
+const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
+const { usageRecorder } = require("../lib/aiUsage");
 
+const DEMO_DURATION_SECONDS = 2 * 60 * 60;
+const ATTEMPT_MAX_HOURS = 4;
 
-async function startDemo(req, res) {
+function parseGrade(correction) {
+  const match = correction.match(/(?:note|note obtenue)?[^\d]{0,30}(\d+(?:[.,]\d+)?)\s*\/\s*20/i)
+    || correction.match(/(\d+(?:[.,]\d+)?)\s*\/\s*20/);
+  if (!match) return null;
+  const note = Math.min(20, Math.max(0, Number(match[1].replace(",", "."))));
+  if (!Number.isFinite(note)) return null;
+  return { note, percentage: Math.round((note / 20) * 100) };
+}
+
+async function startAttempt(req, res) {
   const userId = req.user.id;
-  const { session } = req.body || {};
-  if (typeof session !== "string" || !session.trim() || session.length > 50) {
-    return res.status(400).json({ error: "Session d'examen invalide." });
+  const { subjectId, mode = "annale" } = req.body || {};
+  if (!Number.isInteger(Number(subjectId)) || Number(subjectId) <= 0 || !["annale", "demo"].includes(mode)) {
+    return res.status(400).json({ error: "Sujet ou mode d'examen invalide." });
   }
+
   try {
-    if (await hasActiveSubscription(userId)) {
-      return res.json({ allowed: true, isPremium: true });
-    }
+    const subject = await queryOne(
+      "SELECT id, session, chapitre, sujet FROM exam_subjects WHERE id = ?",
+      [Number(subjectId)]
+    );
+    if (!subject) return res.status(404).json({ error: "Sujet introuvable." });
+
+    const premium = await hasActiveSubscription(userId);
     const latestSession = await getLatestSession();
-    if (session !== latestSession) {
-      return res.status(403).json({ error: "La démonstration gratuite doit utiliser la session la plus récente.", code: "PREMIUM_REQUIRED" });
+    if (!premium && subject.session !== latestSession) {
+      return res.status(403).json({ error: "Les anciennes annales sont réservées à Premium.", code: "PREMIUM_REQUIRED" });
     }
-    await query(
-      `INSERT INTO free_exam_demo_uses (user_id, exam_session)
-       VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING`,
-      [userId, session]
-    );
-    const existing = await queryOne(
-      "SELECT exam_session, completed_at FROM free_exam_demo_uses WHERE user_id = ?",
-      [userId]
-    );
-    if (!existing || existing.completed_at) {
-      return res.status(403).json({ error: "Tu as déjà utilisé ta démonstration gratuite. Passe à Premium pour accéder aux simulations complètes.", code: "FREE_DEMO_ALREADY_USED" });
+    if (mode === "demo" && subject.session !== latestSession) {
+      return res.status(403).json({ error: "La démonstration doit utiliser la session la plus récente." });
     }
-    if (existing.exam_session !== session) {
-      return res.status(403).json({ error: "Ta démonstration gratuite est déjà associée à une autre session.", code: "FREE_DEMO_ALREADY_USED" });
-    }
-    return res.json({ allowed: true, isPremium: false, demo: "started" });
+
+    const attemptId = uuidv4();
+    const durationHours = mode === "demo" ? 2 : ATTEMPT_MAX_HOURS;
+    const attempt = await withTransaction(async (client, toPgSql) => {
+      if (mode === "demo" && !premium) {
+        await client.query(
+          toPgSql("INSERT INTO free_exam_demo_uses (user_id, exam_session) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING"),
+          [userId, subject.session]
+        );
+        const demo = await client.query(
+          toPgSql("SELECT exam_session, completed_at FROM free_exam_demo_uses WHERE user_id = ? FOR UPDATE"),
+          [userId]
+        );
+        const existing = demo.rows[0];
+        if (!existing || existing.completed_at || existing.exam_session !== subject.session) {
+          const err = new Error("FREE_DEMO_ALREADY_USED");
+          err.code = "FREE_DEMO_ALREADY_USED";
+          throw err;
+        }
+        const active = await client.query(
+          toPgSql("SELECT id FROM exam_attempts WHERE user_id = ? AND mode = 'demo' AND status = 'started' AND expires_at > NOW() FOR UPDATE"),
+          [userId]
+        );
+        if (active.rowCount > 0) {
+          const err = new Error("DEMO_ALREADY_STARTED");
+          err.code = "DEMO_ALREADY_STARTED";
+          throw err;
+        }
+      }
+
+      const inserted = await client.query(
+        toPgSql(`INSERT INTO exam_attempts
+          (id, user_id, subject_id, session, chapitre, sujet_snapshot, mode, status, started_at, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'started', NOW(), NOW() + (? * INTERVAL '1 hour'))
+          RETURNING id, subject_id, session, chapitre, mode, started_at, expires_at`),
+        [attemptId, userId, subject.id, subject.session, subject.chapitre, subject.sujet, mode, durationHours]
+      );
+      return inserted.rows[0];
+    });
+
+    return res.status(201).json({
+      attemptId: attempt.id,
+      subjectId: attempt.subject_id,
+      session: attempt.session,
+      chapitre: attempt.chapitre,
+      mode: attempt.mode,
+      startedAt: attempt.started_at,
+      expiresAt: attempt.expires_at,
+      durationSeconds: mode === "demo" ? DEMO_DURATION_SECONDS : null,
+      isPremium: premium,
+    });
   } catch (err) {
-    console.error("[exam/demo/start]", err.message);
-    return res.status(500).json({ error: "Impossible de démarrer la démonstration pour le moment." });
+    if (["FREE_DEMO_ALREADY_USED", "DEMO_ALREADY_STARTED"].includes(err.code)) {
+      return res.status(403).json({
+        error: err.code === "DEMO_ALREADY_STARTED"
+          ? "Une démonstration est déjà en cours sur ton compte."
+          : "Tu as déjà utilisé ta démonstration gratuite. Passe à Premium pour continuer.",
+        code: err.code,
+      });
+    }
+    console.error("[exam/attempt/start]", err.message);
+    return res.status(500).json({ error: "Impossible de démarrer l'examen." });
   }
 }
 
-
-async function completeDemo(req, res) {
-  const userId = req.user.id;
-  const { session } = req.body || {};
-  if (typeof session !== "string" || !session.trim() || session.length > 50) {
-    return res.status(400).json({ error: "Session d'examen invalide." });
-  }
+async function loadAttempt(req, res, next) {
   try {
-    if (await hasActiveSubscription(userId)) return res.json({ completed: true, isPremium: true });
-    const result = await query(
-      `UPDATE free_exam_demo_uses
-       SET completed_at = NOW()
-       WHERE user_id = ? AND exam_session = ? AND completed_at IS NULL
-       RETURNING user_id`,
-      [userId, session]
+    const attempt = await queryOne(
+      "SELECT id, user_id, subject_id, session, chapitre, sujet_snapshot, mode, status, started_at, expires_at FROM exam_attempts WHERE id = ? AND user_id = ?",
+      [req.params.attemptId, req.user.id]
     );
-    if (!result.length) {
-      return res.status(403).json({ error: "La démonstration gratuite est déjà terminée ou n'a pas été démarrée.", code: "FREE_DEMO_ALREADY_USED" });
+    if (!attempt) return res.status(404).json({ error: "Tentative introuvable." });
+    if (attempt.status !== "started") return res.status(409).json({ error: "Cette tentative a déjà été soumise ou clôturée." });
+    if (new Date(attempt.expires_at).getTime() <= Date.now()) {
+      await query("UPDATE exam_attempts SET status = 'expired' WHERE id = ? AND user_id = ? AND status = 'started'", [attempt.id, req.user.id]);
+      return res.status(410).json({ error: "Le temps de cette tentative est écoulé." });
     }
-    return res.json({ completed: true, isPremium: false });
+    req.examAttempt = attempt;
+    return next();
   } catch (err) {
-    console.error("[exam/demo/complete]", err.message);
-    return res.status(500).json({ error: "Impossible de finaliser la démonstration." });
+    console.error("[exam/attempt/load]", err.message);
+    return res.status(500).json({ error: "Impossible de charger cette tentative." });
   }
 }
 
-async function saveResults(req, res) {
-  const { chapitre, score, total, temps, mode = "annale", session } = req.body;
+async function submitAttempt(req, res) {
+  const attempt = req.examAttempt;
   const userId = req.user.id;
-
-  if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
-    return res.status(400).json({ error: "Un chapitre valide est requis." });
+  const { answers, timeRemaining = 0 } = req.body || {};
+  if (typeof answers !== "string" || !answers.trim() || answers.length > 20000) {
+    return res.status(400).json({ error: "Les réponses sont requises (20 000 caractères maximum)." });
   }
-  if (!Number.isInteger(score) || !Number.isInteger(total) || total <= 0 || score < 0 || score > total) {
-    return res.status(400).json({ error: "Le score et le total de l'examen sont invalides." });
-  }
-  const tempsRestant = temps === undefined ? 0 : temps;
-  if (!Number.isInteger(tempsRestant) || tempsRestant < 0) {
+  if (!Number.isInteger(timeRemaining) || timeRemaining < 0 || timeRemaining > (attempt.mode === "demo" ? DEMO_DURATION_SECONDS : ATTEMPT_MAX_HOURS * 3600)) {
     return res.status(400).json({ error: "Le temps restant est invalide." });
   }
-  if (!["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim() || session.length > 50) {
-    return res.status(400).json({ error: "Le mode et la session de l'examen sont requis." });
-  }
-
-  const chapitreNormalise = chapitre.trim();
-  const percentage = Math.round((score / total) * 100);
 
   try {
-    const premium = await hasActiveSubscription(userId);
-    if (!premium && mode === "annale" && session !== await getLatestSession()) {
-      return res.status(403).json({ error: "Les résultats des anciennes annales sont réservés à Premium.", code: "PREMIUM_REQUIRED" });
+    const correction = await completeChat({
+      systemPrompt: CORRECTION_SYSTEM_PROMPT,
+      messages: [{
+        role: "user",
+        content: `SUJET OFFICIEL CONSERVÉ PAR LE SERVEUR :\n${attempt.sujet_snapshot}\n\nRÉPONSES SOUMISES PAR L'ÉLÈVE :\n${answers.trim()}\n\nCorrige cette copie et attribue une note sur 20 selon le barème. La note doit apparaître explicitement sous la forme "Note : X/20".`,
+      }],
+      maxTokens: 2600,
+      temperature: 0.2,
+      onUsage: usageRecorder({
+        userId,
+        feature: "verified_exam_correction",
+        reservationId: req.aiCreditReservation?.id,
+      }),
+    });
+
+    const grade = parseGrade(correction);
+    if (!grade) {
+      return res.status(502).json({ error: "La correction n'a pas fourni de note exploitable. Tu peux soumettre à nouveau." });
     }
 
-    await withTransaction(async (client, toPgSql) => {
-      if (!premium && mode === "demo") {
-        const claimed = await client.query(
-          toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND exam_session = ? AND completed_at IS NULL RETURNING user_id"),
-          [userId, session]
+    const result = await withTransaction(async (client, toPgSql) => {
+      const locked = await client.query(
+        toPgSql("SELECT status, expires_at, mode, chapitre FROM exam_attempts WHERE id = ? AND user_id = ? FOR UPDATE"),
+        [attempt.id, userId]
+      );
+      const current = locked.rows[0];
+      if (!current || current.status !== "started" || new Date(current.expires_at).getTime() <= Date.now()) {
+        const err = new Error("ATTEMPT_NOT_ACTIVE");
+        err.code = "ATTEMPT_NOT_ACTIVE";
+        throw err;
+      }
+
+      if (current.mode === "demo") {
+        const completed = await client.query(
+          toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND completed_at IS NULL RETURNING user_id"),
+          [userId]
         );
-        if (claimed.rowCount !== 1) {
-          const err = new Error("La démonstration gratuite a déjà été utilisée.");
+        if (completed.rowCount !== 1 && !(await hasActiveSubscription(userId))) {
+          const err = new Error("FREE_DEMO_ALREADY_USED");
           err.code = "FREE_DEMO_ALREADY_USED";
           throw err;
         }
       }
 
-      // Le score provient encore du client : conserver l'historique personnel,
-      // mais ne pas l'utiliser pour les XP ou les statistiques certifiées.
+      const prior = await client.query(
+        toPgSql("SELECT COUNT(*) AS cnt FROM exam_results WHERE user_id = ? AND chapitre = ? AND verified = TRUE"),
+        [userId, current.chapitre]
+      );
+      const firstAttempt = Number(prior.rows[0]?.cnt || 0) === 0;
+      const xpGagne = firstAttempt
+        ? (grade.percentage >= 60 ? 50 : 25)
+        : (grade.percentage >= 60 ? 10 : 5);
+
       await client.query(
         toPgSql(`INSERT INTO exam_results
-         (user_id, chapitre, score, total, percentage, temps_restant, verified, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, FALSE, NOW())`),
-        [userId, chapitreNormalise, score, total, percentage, tempsRestant]
+          (user_id, chapitre, score, total, percentage, temps_restant, verified, created_at)
+          VALUES (?, ?, ?, 20, ?, ?, TRUE, NOW())`),
+        [userId, current.chapitre, grade.note, grade.percentage, timeRemaining]
       );
+
+      await client.query(
+        toPgSql(`INSERT INTO progression
+          (id, user_id, chapitre, score, exercices, reussites, sessions)
+          VALUES (?, ?, ?, ?, 1, ?, 1)
+          ON CONFLICT (user_id, chapitre) DO UPDATE SET
+            exercices = progression.exercices + 1,
+            reussites = progression.reussites + EXCLUDED.reussites,
+            score = ROUND((progression.reussites + EXCLUDED.reussites) * 100.0
+              / NULLIF(progression.exercices + 1, 0)),
+            sessions = progression.sessions + 1,
+            updated_at = NOW()`),
+        [uuidv4(), userId, current.chapitre, grade.percentage, grade.percentage >= 60 ? 1 : 0]
+      );
+
+      await client.query(
+        toPgSql("UPDATE exam_attempts SET status = 'submitted', submitted_at = NOW(), awarded_xp = ? WHERE id = ? AND user_id = ?"),
+        [xpGagne, attempt.id, userId]
+      );
+
+      const user = await client.query(
+        toPgSql(`UPDATE users SET xp = xp + ?, niveau = GREATEST(1, FLOOR((xp + ?) / 100.0)::integer + 1)
+          WHERE id = ? RETURNING xp, niveau`),
+        [xpGagne, xpGagne, userId]
+      );
+      if (!user.rows[0]) throw new Error("Utilisateur introuvable.");
+      return { user: user.rows[0], xpGagne };
     });
 
-    const user = await queryOne("SELECT xp, niveau FROM users WHERE id = ?", [userId]);
     return res.json({
-      message: "Résultat enregistré. Il n'est pas encore vérifié par le serveur : aucun XP n'a été attribué.",
-      score: percentage,
-      xpGagne: 0,
-      totalXP: user?.xp ?? 0,
-      niveau: user?.niveau ?? 1,
-      verified: false,
-      verdict: percentage >= 80 ? "Excellent travail !" : percentage >= 60 ? "Bon effort, continue !" : "À retravailler",
+      verified: true,
+      note: grade.note,
+      percentage: grade.percentage,
+      correction,
+      xpGagne: result.xpGagne,
+      totalXP: result.user.xp,
+      niveau: result.user.niveau,
+      verdict: grade.percentage >= 80 ? "Excellent travail !" : grade.percentage >= 60 ? "Bon effort, continue !" : "À retravailler",
     });
   } catch (err) {
-    if (err.code === "FREE_DEMO_ALREADY_USED") {
-      return res.status(403).json({ error: "Ta démonstration gratuite est terminée. Passe à Premium pour continuer.", code: err.code });
+    if (["ATTEMPT_NOT_ACTIVE", "FREE_DEMO_ALREADY_USED"].includes(err.code)) {
+      return res.status(409).json({ error: "Cette tentative n'est plus disponible.", code: err.code });
     }
+    console.error("[exam/attempt/submit]", err.message);
+    if (isRateLimitError(err)) return res.status(429).json({ error: "Limite IA atteinte, réessaie dans quelques instants." });
+    return res.status(502).json({ error: "La correction IA a échoué. Ta tentative reste disponible pour un nouvel essai." });
+  }
+}
+
+async function saveResults(req, res) {
+  // Ancien endpoint conservé temporairement pour compatibilité.
+  // Les scores envoyés par le navigateur ne sont jamais certifiés ni récompensés.
+  const { chapitre, score, total, temps, mode = "annale", session } = req.body || {};
+  if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100 ||
+      !Number.isInteger(score) || !Number.isInteger(total) || total <= 0 || score < 0 || score > total ||
+      !["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim()) {
+    return res.status(400).json({ error: "Résultat invalide." });
+  }
+  const percentage = Math.round((score / total) * 100);
+  try {
+    await query(
+      "INSERT INTO exam_results (user_id, chapitre, score, total, percentage, temps_restant, verified) VALUES (?, ?, ?, ?, ?, ?, FALSE)",
+      [req.user.id, chapitre.trim(), score, total, percentage, Number.isInteger(temps) && temps >= 0 ? temps : 0]
+    );
+    const user = await queryOne("SELECT xp, niveau FROM users WHERE id = ?", [req.user.id]);
+    return res.json({ verified: false, score: percentage, xpGagne: 0, totalXP: user?.xp ?? 0, niveau: user?.niveau ?? 1, message: "Résultat conservé à titre indicatif ; aucun XP attribué." });
+  } catch (err) {
     console.error("[exam/results]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
   }
@@ -169,15 +302,11 @@ async function getStats(req, res) {
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
     const stats = await queryOne(
-      `SELECT
-         COUNT(*) as attempts,
-         AVG(percentage) as "avgScore",
-         MAX(percentage) as "bestScore",
-         MIN(percentage) as "worstScore"
+      `SELECT COUNT(*) as attempts, AVG(percentage) as "avgScore",
+        MAX(percentage) as "bestScore", MIN(percentage) as "worstScore"
        FROM exam_results WHERE user_id = ? AND chapitre = ? AND verified = TRUE`,
       [req.user.id, chapitre]
     );
-
     return res.json({
       chapter: chapitre,
       attempts: Number(stats?.attempts || 0),
@@ -191,4 +320,4 @@ async function getStats(req, res) {
   }
 }
 
-module.exports = { startDemo, completeDemo, saveResults, getHistory, getHistoryByChapitre, getStats };
+module.exports = { startAttempt, loadAttempt, submitAttempt, saveResults, getHistory, getHistoryByChapitre, getStats };
