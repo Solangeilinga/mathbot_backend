@@ -81,8 +81,7 @@ async function saveResults(req, res) {
   if (!Number.isInteger(tempsRestant) || tempsRestant < 0) {
     return res.status(400).json({ error: "Le temps restant est invalide." });
   }
-
-  if (!["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim()) {
+  if (!["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim() || session.length > 50) {
     return res.status(400).json({ error: "Le mode et la session de l'examen sont requis." });
   }
 
@@ -94,7 +93,8 @@ async function saveResults(req, res) {
     if (!premium && mode === "annale" && session !== await getLatestSession()) {
       return res.status(403).json({ error: "Les résultats des anciennes annales sont réservés à Premium.", code: "PREMIUM_REQUIRED" });
     }
-    const result = await withTransaction(async (client, toPgSql) => {
+
+    await withTransaction(async (client, toPgSql) => {
       if (!premium && mode === "demo") {
         const claimed = await client.query(
           toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND exam_session = ? AND completed_at IS NULL RETURNING user_id"),
@@ -106,72 +106,26 @@ async function saveResults(req, res) {
           throw err;
         }
       }
-      // Sérialise les tentatives du même élève et du même chapitre :
-      // deux examens envoyés simultanément ne peuvent pas tous deux être "premiers".
-      await client.query(
-        toPgSql("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))"),
-        [userId, chapitreNormalise]
-      );
 
-      const priorAttempts = await client.query(
-        toPgSql("SELECT COUNT(*) AS cnt FROM exam_results WHERE user_id = ? AND chapitre = ?"),
-        [userId, chapitreNormalise]
-      );
-      const isFirstAttempt = Number(priorAttempts.rows[0]?.cnt || 0) === 0;
-
+      // Le score provient encore du client : conserver l'historique personnel,
+      // mais ne pas l'utiliser pour les XP ou les statistiques certifiées.
       await client.query(
         toPgSql(`INSERT INTO exam_results
-         (user_id, chapitre, score, total, percentage, temps_restant, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, NOW())`),
+         (user_id, chapitre, score, total, percentage, temps_restant, verified, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, FALSE, NOW())`),
         [userId, chapitreNormalise, score, total, percentage, tempsRestant]
       );
-
-      // Alimente aussi la progression, y compris pour le chapitre "Mixte".
-      await client.query(
-        toPgSql(`INSERT INTO progression
-         (id, user_id, chapitre, score, exercices, reussites, sessions)
-         VALUES (?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT (user_id, chapitre) DO UPDATE SET
-           exercices = progression.exercices + EXCLUDED.exercices,
-           reussites = progression.reussites + EXCLUDED.reussites,
-           score = ROUND(
-             (progression.reussites + EXCLUDED.reussites) * 100.0
-             / NULLIF(progression.exercices + EXCLUDED.exercices, 0)
-           ),
-           sessions = progression.sessions + 1,
-           updated_at = NOW()`),
-        [uuidv4(), userId, chapitreNormalise, percentage, total, score]
-      );
-
-      const isGoodScore = percentage >= 60;
-      // Le plein XP est réservé à la première tentative de ce chapitre.
-      const xpGagne = isFirstAttempt ? (isGoodScore ? 50 : 25) : (isGoodScore ? 10 : 5);
-
-      const userResult = await client.query(
-        toPgSql(`UPDATE users
-         SET xp = xp + ?,
-             niveau = GREATEST(1, FLOOR((xp + ?) / 100.0)::integer + 1),
-             updated_at = NOW()
-         WHERE id = ?
-         RETURNING xp, niveau`),
-        [xpGagne, xpGagne, userId]
-      );
-
-      if (!userResult.rows[0]) {
-        throw new Error("Utilisateur introuvable pendant l'enregistrement de l'examen.");
-      }
-
-      return { xpGagne, user: userResult.rows[0] };
     });
 
+    const user = await queryOne("SELECT xp, niveau FROM users WHERE id = ?", [userId]);
     return res.json({
-      message: `Examen terminé : ${percentage}% 🎉`,
+      message: "Résultat enregistré. Il n'est pas encore vérifié par le serveur : aucun XP n'a été attribué.",
       score: percentage,
-      xpGagne: result.xpGagne,
-      totalXP: result.user.xp,
-      niveau: result.user.niveau,
-      verdict:
-        percentage >= 80 ? "Excellent travail !" : percentage >= 60 ? "Bon effort, continue !" : "À retravailler",
+      xpGagne: 0,
+      totalXP: user?.xp ?? 0,
+      niveau: user?.niveau ?? 1,
+      verified: false,
+      verdict: percentage >= 80 ? "Excellent travail !" : percentage >= 60 ? "Bon effort, continue !" : "À retravailler",
     });
   } catch (err) {
     if (err.code === "FREE_DEMO_ALREADY_USED") {
@@ -185,7 +139,7 @@ async function saveResults(req, res) {
 async function getHistory(req, res) {
   try {
     const results = await query(
-      `SELECT chapitre, score, total, percentage, temps_restant, created_at
+      `SELECT chapitre, score, total, percentage, temps_restant, verified, created_at
        FROM exam_results WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`,
       [req.user.id]
     );
@@ -220,7 +174,7 @@ async function getStats(req, res) {
          AVG(percentage) as "avgScore",
          MAX(percentage) as "bestScore",
          MIN(percentage) as "worstScore"
-       FROM exam_results WHERE user_id = ? AND chapitre = ?`,
+       FROM exam_results WHERE user_id = ? AND chapitre = ? AND verified = TRUE`,
       [req.user.id, chapitre]
     );
 
