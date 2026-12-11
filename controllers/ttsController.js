@@ -125,6 +125,7 @@ async function synthesize(req, res) {
       await recordAiUsage({
         userId: req.user.id,
         feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
         provider: "gemini",
         model: GEMINI_TTS_MODEL,
         inputChars: clean.length,
