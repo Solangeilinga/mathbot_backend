@@ -41,6 +41,32 @@ test("provider costs fall back to character-based token estimates when usage met
   assert.equal(estimate.usageEstimatedFromChars, true);
 });
 
+test("image tokens are estimated when Gemini omits prompt token metrics", () => {
+  const estimate = estimateAiCost({
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    inputChars: 400,
+    outputTokens: 100,
+    imageCount: 1,
+  });
+  // 100 text tokens + 3,000 conservative image tokens, then 100 output tokens.
+  assert.equal(estimate.costUsd, 0.00095);
+  assert.equal(estimate.usageEstimatedFromChars, true);
+});
+
+test("provider prompt token metrics already include image tokens and are not double-counted", () => {
+  const estimate = estimateAiCost({
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    inputTokens: 3100,
+    outputTokens: 100,
+    inputChars: 400,
+    imageCount: 1,
+  });
+  assert.equal(estimate.costUsd, 0.000925);
+  assert.equal(estimate.usageEstimatedFromChars, false);
+});
+
 test("provider token metrics take precedence over character estimates", () => {
   const estimate = estimateAiCost({
     provider: "groq",
