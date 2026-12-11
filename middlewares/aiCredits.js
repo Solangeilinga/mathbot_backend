@@ -17,8 +17,11 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
       const measuredChars = typeof text === "string" ? text.length : 0;
       // Réserve aussi une enveloppe pour le contexte serveur (historique/prompt),
       // lorsqu'une route connaît une borne prudente supérieure à l'entrée client.
-      const chars = Number.isSafeInteger(maxInputChars) && maxInputChars > 0
-        ? Math.max(measuredChars, maxInputChars)
+      const configuredMaxInputChars = typeof maxInputChars === "function"
+        ? await maxInputChars(req)
+        : maxInputChars;
+      const chars = Number.isSafeInteger(configuredMaxInputChars) && configuredMaxInputChars > 0
+        ? Math.max(measuredChars, configuredMaxInputChars)
         : measuredChars;
       const images = typeof imageCount === "function" ? imageCount(req) : imageCount;
       const credits = estimateReservationCredits({
