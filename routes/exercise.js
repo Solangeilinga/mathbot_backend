@@ -3,7 +3,8 @@ const router = express.Router();
 const exerciseController = require("../controllers/exerciseController");
 const { authMiddleware } = require("../middlewares/auth");
 const { aiLimiter } = require("../middlewares/rateLimit");
+const { aiCreditsMiddleware } = require("../middlewares/aiCredits");
 
-router.post("/analyze", authMiddleware, aiLimiter, exerciseController.analyze);
+router.post("/analyze", authMiddleware, aiLimiter, aiCreditsMiddleware({ feature: "exercise_analysis", maxOutputTokens: 2600, inputText: (req) => req.body?.exerciseText || "", imageCount: (req) => req.body?.imageBase64 ? 1 : 0 }), exerciseController.analyze);
 
 module.exports = router;
