@@ -126,4 +126,4 @@ async function answerPracticeQuiz(req, res) {
   }
 }
 
-module.exports = { createPracticeQuiz, answerPracticeQuiz };
+module.exports = { createPracticeQuiz, answerPracticeQuiz, parseQuiz };
