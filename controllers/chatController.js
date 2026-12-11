@@ -7,8 +7,72 @@ const { streamChatText, isRateLimitError } = require("../lib/ai");
 const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
 const { generateMemory } = require("../lib/memory");
-const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
-const { fitChatContext } = require("../lib/chatContext");
+const { retrieveRelevantExercises, formatRagContext, MAX_RAG_CONTEXT_CHARS } = require("../lib/rag");
+const { fitChatContext, MAX_CHAT_INPUT_CHARS } = require("../lib/chatContext");
+
+const CHAT_RAG_TRIGGER = /\b(exercice|exercices|qcm|annale|annales|sujet|entra[iî]nement|entra[iî]ne-moi)\b/i;
+
+// Prépare une seule fois le contexte nécessaire au calcul de la réservation.
+// La recherche RAG (appel IA) reste volontairement après la réservation.
+async function prepareReservationContext(req) {
+  const { message, chapitre } = req.body || {};
+  if (typeof message !== "string" || !message.trim() || message.length > 10000 ||
+      typeof chapitre !== "string" || !chapitre.trim() || chapitre.length > 100) {
+    return 0;
+  }
+
+  const userId = req.user.id;
+  const chapitreNormalise = chapitre.trim();
+  const messageNormalise = message.trim();
+  const [prenomData, historyRows, profilRow, premium] = await Promise.all([
+    resolvePrenom(userId, req.user),
+    query(
+      `SELECT role, content
+       FROM (
+         SELECT id, role, content, created_at
+         FROM conversation_history
+         WHERE user_id = ? AND chapitre = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 20
+       ) recent
+       ORDER BY created_at ASC, id ASC`,
+      [userId, chapitreNormalise]
+    ),
+    queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
+    hasActiveSubscription(userId),
+  ]);
+
+  const prenom = prenomData?.prenom;
+  let profil = null;
+  try {
+    profil = premium && profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+  } catch (err) {
+    console.warn("[chat/message] profil pédagogique JSON invalide :", err.message);
+  }
+
+  const needsRag = CHAT_RAG_TRIGGER.test(messageNormalise);
+  const systemPrompt = buildSystemPrompt(chapitreNormalise, profil, prenom);
+  const baseLimit = MAX_CHAT_INPUT_CHARS - (needsRag ? MAX_RAG_CONTEXT_CHARS : 0);
+  const boundedBase = fitChatContext({
+    systemPrompt,
+    messages: [
+      ...historyRows.map((row) => ({ role: row.role, content: row.content })),
+      { role: "user", content: messageNormalise },
+    ],
+    maxInputChars: baseLimit,
+  });
+
+  const reservationInputChars = boundedBase.inputChars + (needsRag ? MAX_RAG_CONTEXT_CHARS : 0);
+  req.chatPreparedContext = {
+    prenom,
+    historyRows,
+    profil,
+    needsRag,
+    systemPrompt,
+    reservationInputChars,
+  };
+  return reservationInputChars;
+}
 
 // GET /api/chat/welcome?chapitre=... — message de bienvenue sans appel IA
 async function welcome(req, res) {
@@ -73,45 +137,28 @@ async function sendMessage(req, res) {
 
   const messageNormalise = message.trim();
   const chapitreNormalise = chapitre.trim();
-  let prenom, historyRows, profilRow, ragChunks, premium;
+  let prepared = req.chatPreparedContext;
   try {
-    [{ prenom }, historyRows, profilRow, ragChunks, premium] = await Promise.all([
-      resolvePrenom(userId, req.user),
-      query(
-        `SELECT role, content
-         FROM (
-           SELECT id, role, content, created_at
-           FROM conversation_history
-           WHERE user_id = ? AND chapitre = ?
-           ORDER BY created_at DESC, id DESC
-           LIMIT 20
-         ) recent
-         ORDER BY created_at ASC, id ASC`,
-        [userId, chapitreNormalise]
-      ),
-      queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
-      /\b(exercice|exercices|qcm|annale|annales|sujet|entra[iî]nement|entra[iî]ne-moi)\b/i.test(messageNormalise)
-        ? retrieveRelevantExercises({
-            chapitre: chapitreNormalise,
-            queryText: messageNormalise,
-            topK: 3,
-            onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
-          })
-        : Promise.resolve([]),
-      hasActiveSubscription(userId),
-    ]);
+    if (!prepared) {
+      await prepareReservationContext(req);
+      prepared = req.chatPreparedContext;
+    }
+    if (!prepared) throw new Error("Contexte du chat indisponible.");
   } catch (err) {
     console.error("[chat/message] préparation:", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  let profil = null;
-  try {
-    profil = premium && profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
-  } catch (err) {
-    console.warn("[chat/message] profil pédagogique JSON invalide :", err.message);
-  }
-  const systemPrompt = buildSystemPrompt(chapitreNormalise, profil, prenom) + formatRagContext(ragChunks);
+  const { historyRows, needsRag, systemPrompt: baseSystemPrompt } = prepared;
+  const ragChunks = needsRag
+    ? await retrieveRelevantExercises({
+        chapitre: chapitreNormalise,
+        queryText: messageNormalise,
+        topK: 3,
+        onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
+      })
+    : [];
+  const systemPrompt = baseSystemPrompt + formatRagContext(ragChunks);
   const chatContext = fitChatContext({
     systemPrompt,
     messages: [
@@ -238,4 +285,4 @@ async function clearHistory(req, res) {
   }
 }
 
-module.exports = { welcome, sendMessage, getHistory, clearHistory };
+module.exports = { welcome, sendMessage, getHistory, clearHistory, prepareReservationContext };
