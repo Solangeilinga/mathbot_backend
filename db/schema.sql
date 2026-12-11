@@ -125,3 +125,71 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 CREATE INDEX IF NOT EXISTS idx_subscriptions_user_expiry
   ON subscriptions (user_id, status, expires_at DESC);
+
+
+-- ── Mesure de consommation des fournisseurs IA ───────────────────────────────
+-- Aucun contenu de prompt/réponse n'est stocké ici : uniquement les métriques.
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id              BIGSERIAL PRIMARY KEY,
+  user_id         TEXT REFERENCES users(id) ON DELETE SET NULL,
+  feature         VARCHAR(60) NOT NULL,
+  provider        VARCHAR(30) NOT NULL,
+  model           VARCHAR(100) NOT NULL,
+  input_tokens    INTEGER,
+  output_tokens   INTEGER,
+  total_tokens    INTEGER,
+  input_chars     INTEGER,
+  output_chars    INTEGER,
+  image_count     INTEGER NOT NULL DEFAULT 0,
+  duration_ms     INTEGER,
+  status          VARCHAR(20) NOT NULL DEFAULT 'success'
+                  CHECK (status IN ('success', 'error')),
+  error_code      VARCHAR(100),
+  metadata        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user_created ON ai_usage_logs (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (feature, created_at DESC);
+
+-- Estimation de coût (USD) : NULL lorsque le tarif ou l'usage n'est pas connu.
+ALTER TABLE ai_usage_logs
+  ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
+
+-- ── Budgets IA mensuels et réservations ───────────────────────────────────────
+-- 1 crédit représente AI_CREDIT_USD (défaut : 0,00001 USD).
+-- Les budgets par défaut sont configurables via AI_FREE_MONTHLY_CREDITS et
+-- AI_PREMIUM_MONTHLY_CREDITS. Une nouvelle ligne est créée à chaque mois UTC.
+CREATE TABLE IF NOT EXISTS ai_credit_accounts (
+  user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  period_start      DATE NOT NULL,
+  allowance_credits BIGINT NOT NULL CHECK (allowance_credits >= 0),
+  spent_credits     BIGINT NOT NULL DEFAULT 0 CHECK (spent_credits >= 0),
+  reserved_credits  BIGINT NOT NULL DEFAULT 0 CHECK (reserved_credits >= 0),
+  updated_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, period_start)
+);
+
+CREATE TABLE IF NOT EXISTS ai_credit_reservations (
+  id                UUID PRIMARY KEY,
+  user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  period_start      DATE NOT NULL,
+  feature           VARCHAR(60) NOT NULL,
+  reserved_credits  BIGINT NOT NULL CHECK (reserved_credits > 0),
+  actual_credits    BIGINT NOT NULL DEFAULT 0 CHECK (actual_credits >= 0),
+  status            VARCHAR(20) NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'settled')),
+  created_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+  settled_at        TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
+  ON ai_credit_reservations (created_at) WHERE status = 'pending';
+
+
+-- Un seul examen blanc de démonstration par compte gratuit.
+CREATE TABLE IF NOT EXISTS free_exam_demo_uses (
+  user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  exam_session VARCHAR(50) NOT NULL,
+  claimed_at   TIMESTAMP NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMP
+);

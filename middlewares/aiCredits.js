@@ -1,0 +1,61 @@
+// middlewares/aiCredits.js — Réserve le budget avant tout appel IA.
+const {
+  estimateReservationCredits,
+  reserveAiCredits,
+  finalizeAiReservation,
+} = require("../lib/aiCredits");
+const { hasActiveSubscription } = require("../lib/subscription");
+
+function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, imageCount = 0, premiumOnly = false }) {
+  return async function reserveCredits(req, res, next) {
+    try {
+      const requiresPremium = typeof premiumOnly === "function" ? premiumOnly(req) : premiumOnly;
+      if (requiresPremium && !(await hasActiveSubscription(req.user.id))) {
+        return res.status(403).json({ error: "Cette fonctionnalité est réservée à l’abonnement Premium.", code: "PREMIUM_REQUIRED" });
+      }
+      const text = typeof inputText === "function" ? inputText(req) : (inputText || "");
+      const chars = typeof text === "string" ? text.length : 0;
+      const images = typeof imageCount === "function" ? imageCount(req) : imageCount;
+      const credits = estimateReservationCredits({
+        feature,
+        inputChars: chars,
+        maxOutputTokens,
+        imageCount: Number(images) || 0,
+      });
+      const reservation = await reserveAiCredits({
+        userId: req.user.id,
+        feature,
+        credits,
+      });
+      req.aiCreditReservation = reservation;
+
+      let finalized = false;
+      const finalize = async (aborted = false) => {
+        if (finalized) return;
+        finalized = true;
+        try {
+          await finalizeAiReservation(reservation.id, { chargeReservedOnAbort: aborted });
+        } catch (err) {
+          console.error("[ai-credits] finalisation impossible :", err.message);
+        }
+      };
+      res.once("finish", () => { void finalize(false); });
+      res.once("close", () => {
+        if (!res.writableFinished) void finalize(true);
+      });
+      return next();
+    } catch (err) {
+      if (err.code === "AI_CREDITS_EXHAUSTED") {
+        return res.status(402).json({
+          error: "Ton budget IA mensuel est épuisé. Tu pourras de nouveau utiliser le tuteur à son renouvellement.",
+          code: err.code,
+          credits: err.balance,
+        });
+      }
+      console.error("[ai-credits] réservation impossible :", err.message);
+      return res.status(503).json({ error: "Le budget IA est momentanément indisponible. Réessaie plus tard." });
+    }
+  };
+}
+
+module.exports = { aiCreditsMiddleware };

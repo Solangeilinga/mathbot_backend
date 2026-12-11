@@ -1,9 +1,17 @@
 // controllers/memoryController.js
 const { queryOne } = require("../lib/db");
 const { generateMemory } = require("../lib/memory");
+const { hasActiveSubscription } = require("../lib/subscription");
 
 async function getMemory(req, res) {
   try {
+    if (!(await hasActiveSubscription(req.user.id))) {
+      return res.json({
+        profil: null,
+        locked: true,
+        message: "Le profil pédagogique personnalisé est réservé aux abonnés Premium.",
+      });
+    }
     const user = await queryOne(
       "SELECT profil_pedagogique, profil_updated_at FROM users WHERE id = ?",
       [req.user.id]
@@ -34,9 +42,12 @@ async function updateMemory(req, res) {
   }
 
   try {
-    const profil = await generateMemory(req.user.id, chapitre.trim());
+    if (!(await hasActiveSubscription(req.user.id))) {
+      return res.status(403).json({ error: "Le profil pédagogique personnalisé est réservé aux abonnés Premium." });
+    }
+    const profil = await generateMemory(req.user.id, chapitre.trim(), req.aiCreditReservation?.id || null);
     if (!profil) {
-      return res.json({ message: "Pas assez d'échanges pour générer un profil.", profil: null });
+      return res.json({ message: "Profil récemment actualisé ou pas assez d'échanges pour le générer.", profil: null });
     }
     return res.json({ message: "Profil mis à jour !", profil });
   } catch (err) {

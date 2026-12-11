@@ -13,7 +13,8 @@
     "db:index-rag": "node scripts/indexAnnales.js",
     "db:index-real-annales": "node scripts/indexRealAnnales.js",
     "rag:eval": "node scripts/evalRag.js",
-    "tutor:eval": "node scripts/evalTutor.js"
+    "tutor:eval": "node scripts/evalTutor.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",

@@ -1,4 +1,5 @@
 // controllers/ttsController.js — Synthèse vocale : ElevenLabs (timeout 7s) → Gemini TTS → silence
+const { recordAiUsage } = require("../lib/aiUsage");
 
 function cleanText(text) {
   return (text || "")
@@ -92,6 +93,7 @@ async function geminiTTS(text) {
 }
 
 async function synthesize(req, res) {
+  const startedAt = Date.now();
   const { text } = req.body;
   if (!text?.trim()) return res.status(400).json({ error: "text requis." });
 
@@ -101,6 +103,16 @@ async function synthesize(req, res) {
   if (process.env.ELEVENLABS_API_KEY) {
     try {
       const audio = await elevenLabsTTS(clean, 7000);
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        provider: "elevenlabs",
+        model: "eleven_flash_v2_5",
+        inputChars: clean.length,
+        durationMs: Date.now() - startedAt,
+        metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
+      });
       return res.json({ audioContent: audio, mimeType: "audio/mpeg", source: "elevenlabs" });
     } catch (err) {
       console.warn("[tts] ElevenLabs:", err.message);
@@ -110,6 +122,16 @@ async function synthesize(req, res) {
   if (process.env.GEMINI_API_KEY) {
     try {
       const { audio, mime } = await geminiTTS(clean);
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        provider: "gemini",
+        model: GEMINI_TTS_MODEL,
+        inputChars: clean.length,
+        durationMs: Date.now() - startedAt,
+        metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
+      });
       return res.json({ audioContent: audio, mimeType: mime, source: "gemini" });
     } catch (err) {
       console.warn("[tts] Gemini:", err.message);

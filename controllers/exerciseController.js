@@ -3,19 +3,17 @@ const { queryOne, run } = require("../lib/db");
 const { buildExercisePrompt } = require("../lib/prompts");
 const { completeChat, analyzeImage, getGeminiClient, isRateLimitError } = require("../lib/ai");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
+const { usageRecorder } = require("../lib/aiUsage");
+const { hasActiveSubscription } = require("../lib/subscription");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
   const userId = req.user.id;
-
   const hasImage = typeof imageBase64 === "string" && imageBase64.length > 0;
   const hasText = typeof exerciseText === "string" && exerciseText.trim().length > 0;
-  if (!hasImage && !hasText) {
-    return res.status(400).json({ error: "Image ou texte requis." });
-  }
-  if (hasText && exerciseText.length > 10000) {
-    return res.status(400).json({ error: "Le texte de l'exercice est trop long (10 000 caractères max.)." });
-  }
+
+  if (!hasImage && !hasText) return res.status(400).json({ error: "Image ou texte requis." });
+  if (hasText && exerciseText.length > 10000) return res.status(400).json({ error: "Le texte de l'exercice est trop long (10 000 caractères max.)." });
   if (chapitre !== undefined && (typeof chapitre !== "string" || chapitre.length > 100)) {
     return res.status(400).json({ error: "Le chapitre est invalide." });
   }
@@ -30,59 +28,63 @@ async function analyze(req, res) {
   }
 
   try {
-    const userRow = await queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]);
+    const [userRow, premium] = await Promise.all([
+      queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]),
+      hasActiveSubscription(userId),
+    ]);
+
+    // Fonction Premium : refuser côté serveur avant tout appel coûteux.
+    if (hasImage && !premium) {
+      return res.status(403).json({
+        error: "L'analyse d'une photo d'exercice est réservée à l'abonnement Premium.",
+        code: "PREMIUM_REQUIRED",
+      });
+    }
+
     const prenom = userRow?.prenom && userRow.prenom !== "undefined" ? userRow.prenom : "toi";
     let profil = null;
     try {
-      profil = userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
+      profil = premium && userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
     } catch (err) {
       console.warn("[exercise/analyze] profil pédagogique JSON invalide :", err.message);
     }
 
     const chapitreNormalise = typeof chapitre === "string" ? chapitre.trim() : "";
-    const ragChunks = await retrieveRelevantExercises({
-      chapitre: chapitreNormalise,
-      queryText: hasText ? exerciseText : chapitreNormalise,
-      topK: 3,
-    });
+    // Pas d'embedding si l'élève n'a envoyé qu'une image : le texte n'est pas disponible.
+    const ragChunks = hasText
+      ? await retrieveRelevantExercises({
+          chapitre: chapitreNormalise,
+          queryText: exerciseText.trim(),
+          topK: 3,
+          onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
+        })
+      : [];
     const systemPrompt = buildExercisePrompt(prenom, chapitreNormalise, profil) + formatRagContext(ragChunks);
     let reply = "";
 
     if (hasImage) {
       if (!getGeminiClient()) {
-        return res.status(503).json({
-          error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image.",
-        });
+        return res.status(503).json({ error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image." });
       }
       reply = await analyzeImage({
-        imageBase64,
-        mimeType: imageType || "image/jpeg",
+        imageBase64, mimeType: imageType || "image/jpeg",
         prompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
     } else {
       const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText.trim()}\n\nAnalyse-le et suis le format demandé.`;
       reply = await completeChat({
-        systemPrompt,
-        messages: [{ role: "user", content: userMessage }],
-        maxTokens: 2600,
-        temperature: 0.7,
+        systemPrompt, messages: [{ role: "user", content: userMessage }],
+        maxTokens: 2600, temperature: 0.7,
+        onUsage: usageRecorder({ userId, feature: "exercise_text_correction", reservationId: req.aiCreditReservation?.id }),
       });
     }
 
     if (chapitreNormalise) {
-      const userMsg = hasImage
-        ? "[Exercice envoyé en image]"
-        : `[Exercice soumis] : ${exerciseText.slice(0, 200)}`;
-      await run(
-        "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
-        [userId, chapitreNormalise, userMsg]
-      );
-      await run(
-        "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'assistant', ?)",
-        [userId, chapitreNormalise, reply]
-      );
+      const userMsg = hasImage ? "[Exercice envoyé en image]" : `[Exercice soumis] : ${exerciseText.slice(0, 200)}`;
+      await run("INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)", [userId, chapitreNormalise, userMsg]);
+      await run("INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'assistant', ?)", [userId, chapitreNormalise, reply]);
     }
-
     return res.json({ reply, hasImage });
   } catch (err) {
     console.error("[exercise/analyze]", err.message);
