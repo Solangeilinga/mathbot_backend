@@ -41,6 +41,32 @@ async function startDemo(req, res) {
   }
 }
 
+
+async function completeDemo(req, res) {
+  const userId = req.user.id;
+  const { session } = req.body || {};
+  if (typeof session !== "string" || !session.trim() || session.length > 50) {
+    return res.status(400).json({ error: "Session d'examen invalide." });
+  }
+  try {
+    if (await hasActiveSubscription(userId)) return res.json({ completed: true, isPremium: true });
+    const result = await query(
+      `UPDATE free_exam_demo_uses
+       SET completed_at = NOW()
+       WHERE user_id = ? AND exam_session = ? AND completed_at IS NULL
+       RETURNING user_id`,
+      [userId, session]
+    );
+    if (!result.length) {
+      return res.status(403).json({ error: "La démonstration gratuite est déjà terminée ou n'a pas été démarrée.", code: "FREE_DEMO_ALREADY_USED" });
+    }
+    return res.json({ completed: true, isPremium: false });
+  } catch (err) {
+    console.error("[exam/demo/complete]", err.message);
+    return res.status(500).json({ error: "Impossible de finaliser la démonstration." });
+  }
+}
+
 async function saveResults(req, res) {
   const { chapitre, score, total, temps, mode = "annale", session } = req.body;
   const userId = req.user.id;
@@ -211,4 +237,4 @@ async function getStats(req, res) {
   }
 }
 
-module.exports = { startDemo, saveResults, getHistory, getHistoryByChapitre, getStats };
+module.exports = { startDemo, completeDemo, saveResults, getHistory, getHistoryByChapitre, getStats };
