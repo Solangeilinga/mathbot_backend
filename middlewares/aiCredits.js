@@ -82,6 +82,14 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
       res.once("close", () => {
         if (!res.writableFinished) void finalize(true);
       });
+
+      // Si la connexion est déjà fermée, aucun fournisseur n'a encore été appelé :
+      // libérer la réservation au lieu de facturer l'enveloppe d'interruption.
+      if (abortController.signal.aborted || res.destroyed) {
+        abortRequest();
+        await finalize(false);
+        return;
+      }
       return next();
     } catch (err) {
       if (err.code === "AI_CREDITS_EXHAUSTED") {
