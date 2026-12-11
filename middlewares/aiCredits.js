@@ -41,6 +41,20 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
       });
       req.aiCreditReservation = reservation;
 
+      // Propagate la déconnexion HTTP aux opérations IA qui savent être annulées.
+      const abortController = new AbortController();
+      req.aiAbortController = abortController;
+      req.aiAbortSignal = abortController.signal;
+      const abortRequest = () => {
+        if (!abortController.signal.aborted) {
+          abortController.abort(new Error("Client disconnected"));
+        }
+      };
+      req.once("aborted", abortRequest);
+      res.once("close", () => {
+        if (!res.writableFinished) abortRequest();
+      });
+
       let finalizePromise = null;
       const finalize = async (aborted = false) => {
         if (finalizePromise) return finalizePromise;
