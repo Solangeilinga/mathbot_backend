@@ -17,11 +17,18 @@ function parseQuiz(raw) {
       !Array.isArray(value.options) || value.options.length !== 4 ||
       !["A", "B", "C", "D"].includes(String(value.correctOption || "").toUpperCase()) ||
       typeof value.explanation !== "string" || !value.explanation.trim()) return null;
-  const options = value.options.map((o, i) => ({
-    letter: String(o.letter || "").toUpperCase(),
-    text: typeof o.text === "string" ? o.text.trim() : "",
+  if (value.options.some((option) => !option || typeof option !== "object" || Array.isArray(option))) return null;
+  const options = value.options.map((option, i) => ({
+    letter: typeof option.letter === "string" ? option.letter.toUpperCase() : "",
+    text: typeof option.text === "string" ? option.text.trim() : "",
   }));
-  if (options.some((o, i) => o.letter !== ["A", "B", "C", "D"][i] || !o.text || o.text.length > 500)) return null;
+  const expectedLetters = ["A", "B", "C", "D"];
+  if (options.some((option, i) =>
+    option.letter !== expectedLetters[i] ||
+    !option.text ||
+    option.text.length > 500
+  )) return null;
+  if (new Set(options.map((option) => option.letter)).size !== 4) return null;
   return {
     question: value.question.trim().slice(0, 2000),
     options,
@@ -86,8 +93,13 @@ async function answerPracticeQuiz(req, res) {
         const err = new Error("QUIZ_ALREADY_ANSWERED"); err.code = "QUIZ_ALREADY_ANSWERED"; throw err;
       }
       if (new Date(quiz.expires_at).getTime() <= Date.now()) {
-        await client.query(toPgSql("UPDATE exercise_quizzes SET status = 'expired' WHERE id = ?"), [quiz.id]);
-        const err = new Error("QUIZ_EXPIRED"); err.code = "QUIZ_EXPIRED"; throw err;
+        // Return a sentinel so the transaction commits the expired status.
+        // Throwing here would trigger ROLLBACK and leave the quiz open forever.
+        await client.query(
+          toPgSql("UPDATE exercise_quizzes SET status = 'expired' WHERE id = ? AND status = 'open'"),
+          [quiz.id]
+        );
+        return { expired: true };
       }
       const correct = selected === quiz.correct_option;
       const xp = correct ? 20 : 5;
@@ -116,6 +128,9 @@ async function answerPracticeQuiz(req, res) {
       );
       return { correct, correctOption: quiz.correct_option, xp, totalXP: user.rows[0]?.xp ?? 0, niveau: user.rows[0]?.niveau ?? 1, explanation: quiz.explanation };
     });
+    if (result.expired) {
+      return res.status(410).json({ error: "Ce QCM a expiré. Génère-en un nouveau." });
+    }
     return res.json({ verified: true, ...result });
   } catch (err) {
     if (err.code === "QUIZ_NOT_FOUND") return res.status(404).json({ error: "QCM introuvable." });
