@@ -194,6 +194,27 @@ CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
   ON ai_credit_reservations (created_at) WHERE status = 'pending';
 
 
+-- QCM d'entraînement générés et corrigés côté serveur.
+CREATE TABLE IF NOT EXISTS exercise_quizzes (
+  id              UUID PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  chapitre        VARCHAR(100) NOT NULL,
+  question        TEXT NOT NULL,
+  options         JSONB NOT NULL,
+  correct_option  CHAR(1) NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  explanation     TEXT NOT NULL,
+  status          VARCHAR(20) NOT NULL DEFAULT 'open'
+                  CHECK (status IN ('open', 'answered', 'expired')),
+  selected_option CHAR(1) CHECK (selected_option IN ('A', 'B', 'C', 'D')),
+  is_correct      BOOLEAN,
+  awarded_xp      INTEGER NOT NULL DEFAULT 0 CHECK (awarded_xp >= 0),
+  expires_at      TIMESTAMP NOT NULL,
+  answered_at     TIMESTAMP,
+  created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_exercise_quizzes_user_status
+  ON exercise_quizzes (user_id, status, expires_at DESC);
+
 -- Tentatives d'examen créées et contrôlées côté serveur.
 CREATE TABLE IF NOT EXISTS exam_attempts (
   id             UUID PRIMARY KEY,
