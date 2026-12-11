@@ -1,6 +1,5 @@
 // controllers/progressionController.js
-const { query, queryOne, run, withTransaction } = require("../lib/db");
-const { v4: uuidv4 } = require("uuid");
+const { query, queryOne } = require("../lib/db");
 
 async function getProgression(req, res) {
   const userId = req.user.id;
