@@ -94,7 +94,7 @@ async function sendMessage(req, res) {
             chapitre: chapitreNormalise,
             queryText: messageNormalise,
             topK: 3,
-            onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
+            onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
           })
         : Promise.resolve([]),
       hasActiveSubscription(userId),
@@ -136,7 +136,7 @@ async function sendMessage(req, res) {
         { role: "user", content: messageNormalise }],
       maxTokens: 1600,
       temperature: 0.85,
-      onUsage: usageRecorder({ userId, feature: "chat_message" }),
+      onUsage: usageRecorder({ userId, feature: "chat_message", reservationId: req.aiCreditReservation?.id }),
     })) {
       if (res.destroyed) break;
       fullText += piece;
