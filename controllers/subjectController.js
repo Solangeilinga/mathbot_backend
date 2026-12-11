@@ -1,6 +1,6 @@
 // controllers/subjectController.js
 const { query, queryOne } = require("../lib/db");
-const { completeChat } = require("../lib/ai");
+const { completeChat, isRateLimitError } = require("../lib/ai");
 const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
 
 async function listSessions(req, res) {
@@ -47,12 +47,13 @@ async function getSubject(req, res) {
 
 async function correctSubject(req, res) {
   const { sujet, reponses } = req.body;
-  if (!sujet || !reponses) {
-    return res.status(400).json({ error: "Sujet et réponses requis" });
+  if (typeof sujet !== "string" || !sujet.trim() || sujet.length > 20000 ||
+      typeof reponses !== "string" || !reponses.trim() || reponses.length > 20000) {
+    return res.status(400).json({ error: "Le sujet et les réponses sont requis (20 000 caractères max. chacun)." });
   }
 
   try {
-    const userMsg = `SUJET :\n${sujet}\n\nRÉPONSES DE L'ÉLÈVE :\n${reponses}\n\nCorrige et note ce travail.`;
+    const userMsg = `SUJET :\n${sujet.trim()}\n\nRÉPONSES DE L'ÉLÈVE :\n${reponses.trim()}\n\nCorrige et note ce travail.`;
     const correction = await completeChat({
       systemPrompt: CORRECTION_SYSTEM_PROMPT,
       messages: [{ role: "user", content: userMsg }],
@@ -65,11 +66,14 @@ async function correctSubject(req, res) {
       console.error("[subject/correct] aucune note /20 trouvée dans la correction");
       return res.status(502).json({ error: "Correction incomplète, réessaie." });
     }
-    const note = Math.min(20, parseFloat(noteMatch[1].replace(",", ".")));
+    const note = Math.min(20, Math.max(0, parseFloat(noteMatch[1].replace(",", "."))));
 
     return res.json({ note, correction, percentage: Math.round((note / 20) * 100) });
   } catch (err) {
     console.error("[subject/correct]", err.message);
+    if (isRateLimitError(err)) {
+      return res.status(429).json({ error: "Limite API atteinte, réessaie dans quelques secondes." });
+    }
     return res.status(502).json({ error: "Erreur IA lors de la correction" });
   }
 }

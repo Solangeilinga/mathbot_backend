@@ -8,28 +8,51 @@ async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
   const userId = req.user.id;
 
-  if (!imageBase64 && !exerciseText?.trim()) {
+  const hasImage = typeof imageBase64 === "string" && imageBase64.length > 0;
+  const hasText = typeof exerciseText === "string" && exerciseText.trim().length > 0;
+  if (!hasImage && !hasText) {
     return res.status(400).json({ error: "Image ou texte requis." });
   }
-
-  const userRow = await queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]);
-  const prenom = userRow?.prenom && userRow.prenom !== "undefined" ? userRow.prenom : "toi";
-  const profil = userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
-
-  const ragChunks = await retrieveRelevantExercises({
-    chapitre,
-    queryText: exerciseText || chapitre,
-    topK: 3,
-  });
-  const systemPrompt = buildExercisePrompt(prenom, chapitre, profil) + formatRagContext(ragChunks);
-  let reply = "";
+  if (hasText && exerciseText.length > 10000) {
+    return res.status(400).json({ error: "Le texte de l'exercice est trop long (10 000 caractères max.)." });
+  }
+  if (chapitre !== undefined && (typeof chapitre !== "string" || chapitre.length > 100)) {
+    return res.status(400).json({ error: "Le chapitre est invalide." });
+  }
+  if (hasImage) {
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    if (imageBase64.length > 7_100_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
+      return res.status(400).json({ error: "Image invalide ou trop volumineuse (5 Mo max.)." });
+    }
+    if (imageType && !allowedTypes.includes(imageType)) {
+      return res.status(400).json({ error: "Format d'image non pris en charge. Utilise JPG, PNG ou WEBP." });
+    }
+  }
 
   try {
-    if (imageBase64) {
+    const userRow = await queryOne("SELECT prenom, profil_pedagogique FROM users WHERE id = ?", [userId]);
+    const prenom = userRow?.prenom && userRow.prenom !== "undefined" ? userRow.prenom : "toi";
+    let profil = null;
+    try {
+      profil = userRow?.profil_pedagogique ? JSON.parse(userRow.profil_pedagogique) : null;
+    } catch (err) {
+      console.warn("[exercise/analyze] profil pédagogique JSON invalide :", err.message);
+    }
+
+    const chapitreNormalise = typeof chapitre === "string" ? chapitre.trim() : "";
+    const ragChunks = await retrieveRelevantExercises({
+      chapitre: chapitreNormalise,
+      queryText: hasText ? exerciseText : chapitreNormalise,
+      topK: 3,
+    });
+    const systemPrompt = buildExercisePrompt(prenom, chapitreNormalise, profil) + formatRagContext(ragChunks);
+    let reply = "";
+
+    if (hasImage) {
       if (!getGeminiClient()) {
-        return res
-          .status(500)
-          .json({ error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image." });
+        return res.status(503).json({
+          error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image.",
+        });
       }
       reply = await analyzeImage({
         imageBase64,
@@ -46,21 +69,21 @@ async function analyze(req, res) {
       });
     }
 
-    if (chapitre) {
-      const userMsg = imageBase64
+    if (chapitreNormalise) {
+      const userMsg = hasImage
         ? "[Exercice envoyé en image]"
-        : `[Exercice soumis] : ${exerciseText?.slice(0, 200)}`;
+        : `[Exercice soumis] : ${exerciseText.slice(0, 200)}`;
       await run(
         "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
-        [userId, chapitre, userMsg]
+        [userId, chapitreNormalise, userMsg]
       );
       await run(
         "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'assistant', ?)",
-        [userId, chapitre, reply]
+        [userId, chapitreNormalise, reply]
       );
     }
 
-    return res.json({ reply, hasImage: !!imageBase64 });
+    return res.json({ reply, hasImage });
   } catch (err) {
     console.error("[exercise/analyze]", err.message);
     let status = 502;
@@ -69,7 +92,7 @@ async function analyze(req, res) {
       status = 429;
       msg = "Limite API atteinte, réessaie dans quelques secondes.";
     } else if (err.message.includes("GEMINI_API_KEY")) {
-      status = 500;
+      status = 503;
       msg = err.message;
     } else if (err.message.includes("image") || err.message.includes("vision")) {
       msg = "Impossible de lire l'image. Vérifie que c'est bien une photo claire d'exercice.";

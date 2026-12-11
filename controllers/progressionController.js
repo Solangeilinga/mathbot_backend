@@ -1,5 +1,6 @@
 // controllers/progressionController.js
-const { query, queryOne, run } = require("../lib/db");
+const { query, queryOne, run, withTransaction } = require("../lib/db");
+const { v4: uuidv4 } = require("uuid");
 
 async function getProgression(req, res) {
   const userId = req.user.id;
@@ -19,48 +20,65 @@ async function getProgression(req, res) {
 async function logExercice(req, res) {
   const { chapitre, correct } = req.body;
   const userId = req.user.id;
-  if (!chapitre || correct === undefined) {
-    return res.status(400).json({ error: "chapitre et correct requis." });
+  if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
+    return res.status(400).json({ error: "Un chapitre valide est requis." });
+  }
+  if (typeof correct !== "boolean") {
+    return res.status(400).json({ error: "Le champ correct doit être un booléen." });
   }
 
+  const chapitreNormalise = chapitre.trim();
   const xpGagne = correct ? 20 : 5;
 
   try {
-    await run("INSERT INTO exercices_log (user_id, chapitre, correct, xp_gagne) VALUES (?, ?, ?, ?)", [
-      userId,
-      chapitre,
-      !!correct,
-      xpGagne,
-    ]);
+    const result = await withTransaction(async (client, toPgSql) => {
+      // Garantit l'existence de la ligne avant de mettre à jour les statistiques.
+      await client.query(
+        toPgSql("INSERT INTO progression (id, user_id, chapitre) VALUES (?, ?, ?) ON CONFLICT (user_id, chapitre) DO NOTHING"),
+        [uuidv4(), userId, chapitreNormalise]
+      );
 
-    const prog = await queryOne(
-      "SELECT exercices, reussites FROM progression WHERE user_id = ? AND chapitre = ?",
-      [userId, chapitre]
-    );
+      await client.query(
+        toPgSql("INSERT INTO exercices_log (user_id, chapitre, correct, xp_gagne) VALUES (?, ?, ?, ?)"),
+        [userId, chapitreNormalise, correct, xpGagne]
+      );
 
-    const newExercices = (prog?.exercices || 0) + 1;
-    const newReussites = (prog?.reussites || 0) + (correct ? 1 : 0);
-    const newScore = newExercices > 0 ? Math.round((newReussites * 100) / newExercices) : 0;
+      const progressionResult = await client.query(
+        toPgSql(`UPDATE progression
+         SET exercices = exercices + 1,
+             reussites = reussites + CASE WHEN ? THEN 1 ELSE 0 END,
+             score = ROUND(
+               100.0 * (reussites + CASE WHEN ? THEN 1 ELSE 0 END)
+               / (exercices + 1)
+             )::integer,
+             updated_at = NOW()
+         WHERE user_id = ? AND chapitre = ?
+         RETURNING exercices, reussites, score`),
+        [correct, correct, userId, chapitreNormalise]
+      );
 
-    await run(
-      "UPDATE progression SET exercices = ?, reussites = ?, score = ?, updated_at = NOW() WHERE user_id = ? AND chapitre = ?",
-      [newExercices, newReussites, newScore, userId, chapitre]
-    );
+      const userResult = await client.query(
+        toPgSql(`UPDATE users
+         SET xp = xp + ?,
+             niveau = GREATEST(1, FLOOR((xp + ?) / 100.0)::integer + 1),
+             updated_at = NOW()
+         WHERE id = ?
+         RETURNING xp, niveau`),
+        [xpGagne, xpGagne, userId]
+      );
 
-    const currentUser = await queryOne("SELECT xp FROM users WHERE id = ?", [userId]);
-    const newXP = (currentUser?.xp || 0) + xpGagne;
-    const newNiveau = Math.max(1, Math.floor(newXP / 100) + 1);
+      if (!userResult.rows[0]) {
+        throw new Error("Utilisateur introuvable pendant l'enregistrement de la progression.");
+      }
 
-    await run("UPDATE users SET xp = ?, niveau = ?, updated_at = NOW() WHERE id = ?", [
-      newXP,
-      newNiveau,
-      userId,
-    ]);
+      return { user: userResult.rows[0], progression: progressionResult.rows[0] };
+    });
 
     return res.json({
       xpGagne,
-      xp: newXP,
-      niveau: newNiveau,
+      xp: result.user.xp,
+      niveau: result.user.niveau,
+      progression: result.progression,
       message: correct ? "Bonne réponse ! +20 XP 🎉" : "Bonne tentative ! +5 XP 💪",
     });
   } catch (err) {

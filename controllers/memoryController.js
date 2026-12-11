@@ -11,10 +11,16 @@ async function getMemory(req, res) {
     if (!user?.profil_pedagogique) {
       return res.json({ profil: null, message: "Pas encore de profil — continue tes sessions !" });
     }
-    return res.json({
-      profil: JSON.parse(user.profil_pedagogique),
-      updated_at: user.profil_updated_at,
-    });
+
+    let profil;
+    try {
+      profil = JSON.parse(user.profil_pedagogique);
+    } catch (err) {
+      console.warn("[memory/get] profil pédagogique JSON invalide :", err.message);
+      return res.status(500).json({ error: "Le profil pédagogique est illisible. Il pourra être régénéré." });
+    }
+
+    return res.json({ profil, updated_at: user.profil_updated_at });
   } catch (err) {
     console.error("[memory/get]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
@@ -23,10 +29,12 @@ async function getMemory(req, res) {
 
 async function updateMemory(req, res) {
   const { chapitre } = req.body;
-  if (!chapitre) return res.status(400).json({ error: "chapitre requis." });
+  if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
+    return res.status(400).json({ error: "Un chapitre valide est requis." });
+  }
 
   try {
-    const profil = await generateMemory(req.user.id, chapitre);
+    const profil = await generateMemory(req.user.id, chapitre.trim());
     if (!profil) {
       return res.json({ message: "Pas assez d'échanges pour générer un profil.", profil: null });
     }
