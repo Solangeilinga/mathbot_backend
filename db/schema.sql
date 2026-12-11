@@ -156,3 +156,31 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (featur
 ALTER TABLE ai_usage_logs
   ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
 
+-- ── Budgets IA mensuels et réservations ───────────────────────────────────────
+-- 1 crédit représente AI_CREDIT_USD (défaut : 0,00001 USD).
+-- Les budgets par défaut sont configurables via AI_FREE_MONTHLY_CREDITS et
+-- AI_PREMIUM_MONTHLY_CREDITS. Une nouvelle ligne est créée à chaque mois UTC.
+CREATE TABLE IF NOT EXISTS ai_credit_accounts (
+  user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  period_start      DATE NOT NULL,
+  allowance_credits BIGINT NOT NULL CHECK (allowance_credits >= 0),
+  spent_credits     BIGINT NOT NULL DEFAULT 0 CHECK (spent_credits >= 0),
+  reserved_credits  BIGINT NOT NULL DEFAULT 0 CHECK (reserved_credits >= 0),
+  updated_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, period_start)
+);
+
+CREATE TABLE IF NOT EXISTS ai_credit_reservations (
+  id                UUID PRIMARY KEY,
+  user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  period_start      DATE NOT NULL,
+  feature           VARCHAR(60) NOT NULL,
+  reserved_credits  BIGINT NOT NULL CHECK (reserved_credits > 0),
+  actual_credits    BIGINT NOT NULL DEFAULT 0 CHECK (actual_credits >= 0),
+  status            VARCHAR(20) NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'settled')),
+  created_at        TIMESTAMP NOT NULL DEFAULT NOW(),
+  settled_at        TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
+  ON ai_credit_reservations (created_at) WHERE status = 'pending';
