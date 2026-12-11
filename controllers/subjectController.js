@@ -7,7 +7,7 @@ const { hasActiveSubscription } = require("../lib/subscription");
 
 
 function extractSessionYear(value) {
-  const match = String(value || "").match(/(?:19|20)\\d{2}/);
+  const match = String(value || "").match(/(?:19|20)[0-9]{2}/);
   return match ? Number(match[0]) : 0;
 }
 
