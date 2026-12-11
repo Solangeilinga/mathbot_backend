@@ -4,10 +4,15 @@ const {
   reserveAiCredits,
   finalizeAiReservation,
 } = require("../lib/aiCredits");
+const { hasActiveSubscription } = require("../lib/subscription");
 
-function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, imageCount = 0 }) {
+function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, imageCount = 0, premiumOnly = false }) {
   return async function reserveCredits(req, res, next) {
     try {
+      const requiresPremium = typeof premiumOnly === "function" ? premiumOnly(req) : premiumOnly;
+      if (requiresPremium && !(await hasActiveSubscription(req.user.id))) {
+        return res.status(403).json({ error: "Cette fonctionnalité est réservée à l’abonnement Premium.", code: "PREMIUM_REQUIRED" });
+      }
       const text = typeof inputText === "function" ? inputText(req) : (inputText || "");
       const chars = typeof text === "string" ? text.length : 0;
       const images = typeof imageCount === "function" ? imageCount(req) : imageCount;
