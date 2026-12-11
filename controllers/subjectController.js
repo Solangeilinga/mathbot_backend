@@ -60,7 +60,7 @@ async function correctSubject(req, res) {
       messages: [{ role: "user", content: userMsg }],
       maxTokens: 2600,
       temperature: 0.7,
-      onUsage: usageRecorder({ userId: req.user.id, feature: "annales_correction" }),
+      onUsage: usageRecorder({ userId: req.user.id, feature: "annales_correction", reservationId: req.aiCreditReservation?.id }),
     });
 
     const noteMatch = correction.match(/(\d+(?:[.,]\d+)?)\s*\/\s*20/);
