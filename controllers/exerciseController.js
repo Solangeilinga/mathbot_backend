@@ -67,8 +67,13 @@ async function analyze(req, res) {
       if (!getGeminiClient()) {
         return res.status(503).json({ error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image." });
       }
+      const imagePrompt = systemPrompt
+        + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé."
+        + (hasText
+          ? "\n\nInformations complémentaires fournies par l'élève :\n" + exerciseText.trim()
+          : "");
       const imageContext = fitChatContext({
-        systemPrompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        systemPrompt: imagePrompt,
         messages: [{ role: "user", content: "" }],
         maxInputChars: (hasText ? 17000 + exerciseText.length : 15000),
       });
