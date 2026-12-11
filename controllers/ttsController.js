@@ -120,6 +120,18 @@ async function synthesize(req, res) {
       });
       return res.json({ audioContent: audio, mimeType: "audio/mpeg", source: "elevenlabs" });
     } catch (err) {
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        provider: "elevenlabs",
+        model: "eleven_flash_v2_5",
+        inputChars: clean.length,
+        durationMs: Date.now() - startedAt,
+        status: "error",
+        errorCode: String(err?.status || err?.code || "TTS_PROVIDER_ERROR").slice(0, 100),
+        metadata: { attempt: "provider_fallback" },
+      });
       console.warn("[tts] ElevenLabs:", err.message);
     }
   }
@@ -139,6 +151,18 @@ async function synthesize(req, res) {
       });
       return res.json({ audioContent: audio, mimeType: mime, source: "gemini" });
     } catch (err) {
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        provider: "gemini",
+        model: GEMINI_TTS_MODEL,
+        inputChars: clean.length,
+        durationMs: Date.now() - startedAt,
+        status: "error",
+        errorCode: String(err?.status || err?.code || "TTS_PROVIDER_ERROR").slice(0, 100),
+        metadata: { attempt: "final_provider" },
+      });
       console.warn("[tts] Gemini:", err.message);
     }
   }
