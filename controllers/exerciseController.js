@@ -70,7 +70,7 @@ async function analyze(req, res) {
       const imageContext = fitChatContext({
         systemPrompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
         messages: [{ role: "user", content: "" }],
-        maxInputChars: (hasText ? 15000 + exerciseText.length : 15000),
+        maxInputChars: (hasText ? 17000 + exerciseText.length : 15000),
       });
       reply = await analyzeImage({
         imageBase64, mimeType: imageType || "image/jpeg",
