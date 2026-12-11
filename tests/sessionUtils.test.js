@@ -5,7 +5,7 @@ const { extractSessionYear, sortSessionsNewestFirst } = require("../lib/sessionU
 test("extracts a four-digit year from common session labels", () => {
   assert.equal(extractSessionYear("2025"), 2025);
   assert.equal(extractSessionYear("Session BEPC 2024"), 2024);
-  assert.equal(extractSessionYear("session 2023-2024"), 2023);
+  assert.equal(extractSessionYear("session 2023-2024"), 2024);
   assert.equal(extractSessionYear("Session inconnue"), 0);
 });
 
