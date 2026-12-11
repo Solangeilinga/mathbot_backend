@@ -184,3 +184,12 @@ CREATE TABLE IF NOT EXISTS ai_credit_reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
   ON ai_credit_reservations (created_at) WHERE status = 'pending';
+
+
+-- Un seul examen blanc de démonstration par compte gratuit.
+CREATE TABLE IF NOT EXISTS free_exam_demo_uses (
+  user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  exam_session VARCHAR(50) NOT NULL,
+  claimed_at   TIMESTAMP NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMP
+);
