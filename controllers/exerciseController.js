@@ -56,7 +56,7 @@ async function analyze(req, res) {
           chapitre: chapitreNormalise,
           queryText: exerciseText.trim(),
           topK: 3,
-          onUsage: usageRecorder({ userId, feature: "rag_embedding" }),
+          onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
         })
       : [];
     const systemPrompt = buildExercisePrompt(prenom, chapitreNormalise, profil) + formatRagContext(ragChunks);
@@ -69,14 +69,14 @@ async function analyze(req, res) {
       reply = await analyzeImage({
         imageBase64, mimeType: imageType || "image/jpeg",
         prompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
-        onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis" }),
+        onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
     } else {
       const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText.trim()}\n\nAnalyse-le et suis le format demandé.`;
       reply = await completeChat({
         systemPrompt, messages: [{ role: "user", content: userMessage }],
         maxTokens: 2600, temperature: 0.7,
-        onUsage: usageRecorder({ userId, feature: "exercise_text_correction" }),
+        onUsage: usageRecorder({ userId, feature: "exercise_text_correction", reservationId: req.aiCreditReservation?.id }),
       });
     }
 
