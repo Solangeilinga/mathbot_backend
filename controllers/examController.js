@@ -6,18 +6,11 @@ const { getLatestSession } = require("./subjectController");
 const { completeChat, isRateLimitError } = require("../lib/ai");
 const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
 const { usageRecorder } = require("../lib/aiUsage");
+const { parseGrade } = require("../lib/examGrade");
 
 const DEMO_DURATION_SECONDS = 2 * 60 * 60;
 const ATTEMPT_MAX_HOURS = 4;
 
-function parseGrade(correction) {
-  const match = correction.match(/(?:note|note obtenue)?[^\d]{0,30}(\d+(?:[.,]\d+)?)\s*\/\s*20/i)
-    || correction.match(/(\d+(?:[.,]\d+)?)\s*\/\s*20/);
-  if (!match) return null;
-  const note = Math.min(20, Math.max(0, Number(match[1].replace(",", "."))));
-  if (!Number.isFinite(note)) return null;
-  return { note, percentage: Math.round((note / 20) * 100) };
-}
 
 async function startAttempt(req, res) {
   const userId = req.user.id;
