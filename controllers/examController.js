@@ -42,7 +42,7 @@ async function startDemo(req, res) {
 }
 
 async function saveResults(req, res) {
-  const { chapitre, score, total, temps } = req.body;
+  const { chapitre, score, total, temps, mode = "annale", session } = req.body;
   const userId = req.user.id;
 
   if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100) {
@@ -56,11 +56,30 @@ async function saveResults(req, res) {
     return res.status(400).json({ error: "Le temps restant est invalide." });
   }
 
+  if (!["annale", "demo"].includes(mode) || typeof session !== "string" || !session.trim()) {
+    return res.status(400).json({ error: "Le mode et la session de l'examen sont requis." });
+  }
+
   const chapitreNormalise = chapitre.trim();
   const percentage = Math.round((score / total) * 100);
 
   try {
+    const premium = await hasActiveSubscription(userId);
+    if (!premium && mode === "annale" && session !== await getLatestSession()) {
+      return res.status(403).json({ error: "Les résultats des anciennes annales sont réservés à Premium.", code: "PREMIUM_REQUIRED" });
+    }
     const result = await withTransaction(async (client, toPgSql) => {
+      if (!premium && mode === "demo") {
+        const claimed = await client.query(
+          toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND exam_session = ? AND completed_at IS NULL RETURNING user_id"),
+          [userId, session]
+        );
+        if (claimed.rowCount !== 1) {
+          const err = new Error("La démonstration gratuite a déjà été utilisée.");
+          err.code = "FREE_DEMO_ALREADY_USED";
+          throw err;
+        }
+      }
       // Sérialise les tentatives du même élève et du même chapitre :
       // deux examens envoyés simultanément ne peuvent pas tous deux être "premiers".
       await client.query(
@@ -129,6 +148,9 @@ async function saveResults(req, res) {
         percentage >= 80 ? "Excellent travail !" : percentage >= 60 ? "Bon effort, continue !" : "À retravailler",
     });
   } catch (err) {
+    if (err.code === "FREE_DEMO_ALREADY_USED") {
+      return res.status(403).json({ error: "Ta démonstration gratuite est terminée. Passe à Premium pour continuer.", code: err.code });
+    }
     console.error("[exam/results]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
   }
