@@ -6,6 +6,7 @@ const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
 const { fitChatContext } = require("../lib/chatContext");
+const { validateExerciseImage } = require("../lib/imageValidation");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
@@ -18,13 +19,12 @@ async function analyze(req, res) {
   if (chapitre !== undefined && (typeof chapitre !== "string" || chapitre.length > 100)) {
     return res.status(400).json({ error: "Le chapitre est invalide." });
   }
+  let validatedImageMimeType = null;
   if (hasImage) {
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-    if (imageBase64.length > 7_100_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
-      return res.status(400).json({ error: "Image invalide ou trop volumineuse (5 Mo max.)." });
-    }
-    if (imageType && !allowedTypes.includes(imageType)) {
-      return res.status(400).json({ error: "Format d'image non pris en charge. Utilise JPG, PNG ou WEBP." });
+    try {
+      ({ mimeType: validatedImageMimeType } = validateExerciseImage(imageBase64, imageType));
+    } catch (validationError) {
+      return res.status(400).json({ error: validationError.message });
     }
   }
 
@@ -78,7 +78,7 @@ async function analyze(req, res) {
         maxInputChars: (hasText ? 17000 + exerciseText.length : 15000),
       });
       reply = await analyzeImage({
-        imageBase64, mimeType: imageType || "image/jpeg",
+        imageBase64, mimeType: validatedImageMimeType,
         prompt: imageContext.systemPrompt,
         onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
