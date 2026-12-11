@@ -27,7 +27,7 @@ test("chat context never exceeds the reservation envelope", () => {
 test("chat context keeps recent history before older messages", () => {
   const messages = [
     { role: "user", content: "oldest-" + "a".repeat(50000) },
-    { role: "assistant", content: "middle-" + "b".repeat(20000) },
+    { role: "assistant", content: "middle-" + "b".repeat(70000) },
     { role: "user", content: "recent question" },
     { role: "assistant", content: "recent answer" },
     { role: "user", content: "new question" },
