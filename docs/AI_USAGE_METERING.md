@@ -80,6 +80,41 @@ GROUP BY user_id
 ORDER BY tokens DESC NULLS LAST;
 ```
 
+## Estimation des coûts
+
+La télémétrie enregistre désormais `estimated_cost_usd` lorsque le fournisseur renvoie les tokens et qu'un tarif est défini dans `lib/aiPricing.js`.
+
+Tarifs de référence utilisés pour cette estimation (USD / million de tokens) :
+
+| Fournisseur / modèle | Entrée | Sortie |
+|---|---:|---:|
+| Groq `openai/gpt-oss-120b` | 0,33 $ | 0,71 $ |
+| Gemini `gemini-flash-lite-latest` | 0,25 $ | 1,50 $ |
+| Gemini `gemini-3.1-flash-lite` | 0,25 $ | 1,50 $ |
+
+Pour Gemini, le tarif du palier payant est utilisé par prudence. Le palier gratuit éventuel dépend du compte, des quotas et des conditions du fournisseur ; il ne doit pas être considéré comme un coût nul garanti. Les tarifs sont versionnés dans les métadonnées de chaque ligne.
+
+Les embeddings et la synthèse vocale restent sans estimation monétaire tant que leur tarification exacte et leur unité de facturation ne sont pas confirmées. Les lignes concernées conservent donc `estimated_cost_usd = NULL` : aucun coût n'est inventé. Il s'agit d'une estimation, pas d'une facture fournisseur.
+
+Coût estimé par fonctionnalité et par mois :
+
+```sql
+SELECT
+  DATE_TRUNC('month', created_at) AS month,
+  feature,
+  provider,
+  model,
+  COUNT(*) AS calls,
+  SUM(estimated_cost_usd) AS estimated_cost_usd,
+  COUNT(*) FILTER (WHERE estimated_cost_usd IS NULL) AS unpriced_calls
+FROM ai_usage_logs
+WHERE status = 'success'
+GROUP BY 1, 2, 3, 4
+ORDER BY 1 DESC, estimated_cost_usd DESC NULLS LAST;
+```
+
+Cette étape ne débite pas encore de crédits et n'applique aucun plafond. Les budgets Free/Premium seront définis à partir du coût complet observé, des frais de paiement, de l'hébergement et de la marge nécessaire au fonctionnement du service.
+
 ## Limites connues de cette première version
 
 - Les réponses Groq et Gemini enregistrent les tokens lorsque le fournisseur renvoie les métadonnées d'utilisation. Pour Groq en streaming, le flux demande explicitement le bloc final d'utilisation.
