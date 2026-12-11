@@ -6,7 +6,7 @@ const {
 } = require("../lib/aiCredits");
 const { hasActiveSubscription } = require("../lib/subscription");
 
-function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxInputChars = null, imageCount = 0, premiumOnly = false }) {
+function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxInputChars = null, imageCount = 0, additionalCredits = 0, premiumOnly = false }) {
   return async function reserveCredits(req, res, next) {
     try {
       const requiresPremium = typeof premiumOnly === "function" ? premiumOnly(req) : premiumOnly;
@@ -24,11 +24,15 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
         ? Math.max(measuredChars, configuredMaxInputChars)
         : measuredChars;
       const images = typeof imageCount === "function" ? imageCount(req) : imageCount;
+      const extra = typeof additionalCredits === "function"
+        ? await additionalCredits(req)
+        : additionalCredits;
       const credits = estimateReservationCredits({
         feature,
         inputChars: chars,
         maxOutputTokens,
         imageCount: Number(images) || 0,
+        additionalCredits: Number.isSafeInteger(extra) ? Math.max(0, extra) : 0,
       });
       const reservation = await reserveAiCredits({
         userId: req.user.id,
