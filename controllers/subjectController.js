@@ -76,6 +76,27 @@ async function correctSubject(req, res) {
   }
 
   try {
+    // Ne jamais laisser le client choisir librement le contenu d'une ancienne annale.
+    // Le texte doit correspondre à un sujet réellement stocké dans la base.
+    const storedSubject = await queryOne(
+      "SELECT id, session, chapitre FROM exam_subjects WHERE sujet = ?",
+      [sujet.trim()]
+    );
+    if (!storedSubject) {
+      return res.status(404).json({
+        error: "Ce sujet ne correspond pas à une annale disponible dans MathBot.",
+        code: "SUBJECT_NOT_FOUND",
+      });
+    }
+    const premium = await hasActiveSubscription(req.user.id);
+    const latestSession = await getLatestSession();
+    if (!premium && storedSubject.session !== latestSession) {
+      return res.status(403).json({
+        error: "La correction des anciennes annales est réservée à Premium.",
+        code: "PREMIUM_REQUIRED",
+      });
+    }
+
     const userMsg = `SUJET :\n${sujet.trim()}\n\nRÉPONSES DE L'ÉLÈVE :\n${reponses.trim()}\n\nCorrige et note ce travail.`;
     const correction = await completeChat({
       systemPrompt: CORRECTION_SYSTEM_PROMPT,
