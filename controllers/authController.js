@@ -19,8 +19,8 @@ async function register(req, res) {
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: "Vérifie le nom, le prénom et l'adresse e-mail." });
   }
-  if (password.length < 6 || Buffer.byteLength(password, "utf8") > 72) {
-    return res.status(400).json({ error: "Le mot de passe doit contenir au moins 6 caractères et ne pas dépasser 72 octets." });
+  if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+    return res.status(400).json({ error: "Le mot de passe doit contenir au moins 8 caractères et ne pas dépasser 72 octets." });
   }
 
   try {
