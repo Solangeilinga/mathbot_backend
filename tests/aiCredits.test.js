@@ -53,3 +53,18 @@ test("provider token metrics take precedence over character estimates", () => {
   assert.equal(estimate.costUsd, 0.000472);
   assert.equal(estimate.usageEstimatedFromChars, false);
 });
+
+test("reservations include explicitly declared secondary AI calls", () => {
+  const base = estimateReservationCredits({
+    feature: "chat_message",
+    inputChars: 1000,
+    maxOutputTokens: 1600,
+  });
+  const withEmbedding = estimateReservationCredits({
+    feature: "chat_message",
+    inputChars: 1000,
+    maxOutputTokens: 1600,
+    additionalCredits: 10,
+  });
+  assert.equal(withEmbedding, base + 10);
+});
