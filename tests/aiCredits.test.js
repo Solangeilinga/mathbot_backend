@@ -34,8 +34,8 @@ test("provider costs fall back to character-based token estimates when usage met
   const estimate = estimateAiCost({
     provider: "groq",
     model: "openai/gpt-oss-120b",
-    inputChars: 350,
-    outputChars: 350,
+    inputChars: 400,
+    outputChars: 400,
   });
   assert.equal(estimate.costUsd, 0.000104);
   assert.equal(estimate.usageEstimatedFromChars, true);
@@ -67,4 +67,46 @@ test("reservations include explicitly declared secondary AI calls", () => {
     additionalCredits: 10,
   });
   assert.equal(withEmbedding, base + 10);
+});
+
+test("Gemini Embedding 001 uses its published input-token rate", () => {
+  const estimate = estimateAiCost({
+    provider: "gemini",
+    model: "gemini-embedding-001",
+    inputTokens: 1000,
+    outputTokens: 0,
+  });
+  assert.equal(estimate.costUsd, 0.00015);
+  assert.equal(estimate.pricingVersion, "google-gemini-api-2026-12-11");
+});
+
+test("ElevenLabs Flash is priced per thousand input characters", () => {
+  const estimate = estimateAiCost({
+    provider: "elevenlabs",
+    model: "eleven_flash_v2_5",
+    inputChars: 1000,
+  });
+  assert.equal(estimate.costUsd, 0.05);
+  assert.equal(estimate.pricingVersion, "elevenlabs-api-2026-12-11");
+});
+
+test("Gemini 3.1 Flash TTS includes measured audio output tokens", () => {
+  const estimate = estimateAiCost({
+    provider: "gemini",
+    model: "gemini-3.1-flash-tts-preview",
+    inputTokens: 1000,
+    outputTokens: 2500,
+  });
+  assert.equal(estimate.costUsd, 0.051);
+  assert.equal(estimate.pricingVersion, "google-gemini-tts-2026-12-11");
+});
+
+test("unknown provider models remain unpriced instead of using a fabricated rate", () => {
+  const estimate = estimateAiCost({
+    provider: "gemini",
+    model: "unknown-tts-model",
+    inputChars: 1000,
+  });
+  assert.equal(estimate.costUsd, null);
+  assert.equal(estimate.pricingVersion, null);
 });
