@@ -150,15 +150,22 @@ async function sendMessage(req, res) {
   }
 
   const { historyRows, needsRag, systemPrompt: baseSystemPrompt } = prepared;
-  const ragChunks = needsRag
-    ? await retrieveRelevantExercises({
+  let ragChunks = [];
+  if (needsRag) {
+    try {
+      ragChunks = await retrieveRelevantExercises({
         chapitre: chapitreNormalise,
         queryText: messageNormalise,
         topK: 3,
         signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
-      })
-    : [];
+      });
+    } catch (err) {
+      if (req.aiAbortSignal?.aborted || res.destroyed) return;
+      throw err;
+    }
+  }
+  if (req.aiAbortSignal?.aborted || res.destroyed) return;
   const systemPrompt = baseSystemPrompt + formatRagContext(ragChunks);
   const chatContext = fitChatContext({
     systemPrompt,
