@@ -6,6 +6,7 @@ const { authMiddleware } = require("../middlewares/auth");
 router.use(authMiddleware);
 
 router.post("/demo/start", examController.startDemo);
+router.post("/demo/complete", examController.completeDemo);
 router.post("/results", examController.saveResults);
 router.get("/history", examController.getHistory);
 router.get("/history/:chapitre", examController.getHistoryByChapitre);
