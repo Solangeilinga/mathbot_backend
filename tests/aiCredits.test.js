@@ -110,3 +110,45 @@ test("unknown provider models remain unpriced instead of using a fabricated rate
   assert.equal(estimate.costUsd, null);
   assert.equal(estimate.pricingVersion, null);
 });
+
+test("TTS reservation covers the more expensive configured provider", () => {
+  const previousElevenLabs = process.env.ELEVENLABS_API_KEY;
+  const previousGemini = process.env.GEMINI_API_KEY;
+  process.env.ELEVENLABS_API_KEY = "test-key";
+  process.env.GEMINI_API_KEY = "test-key";
+  try {
+    assert.equal(
+      estimateReservationCredits({
+        feature: "text_to_speech",
+        inputChars: 1000,
+        maxOutputTokens: 0,
+      }),
+      5000
+    );
+  } finally {
+    if (previousElevenLabs === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = previousElevenLabs;
+    if (previousGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousGemini;
+  }
+});
+
+test("TTS without a configured provider keeps only the minimum reservation", () => {
+  const previousElevenLabs = process.env.ELEVENLABS_API_KEY;
+  const previousGemini = process.env.GEMINI_API_KEY;
+  delete process.env.ELEVENLABS_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    assert.equal(
+      estimateReservationCredits({
+        feature: "text_to_speech",
+        inputChars: 800,
+        maxOutputTokens: 0,
+      }),
+      100
+    );
+  } finally {
+    if (previousElevenLabs !== undefined) process.env.ELEVENLABS_API_KEY = previousElevenLabs;
+    if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
+  }
+});
