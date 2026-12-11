@@ -6,7 +6,7 @@ const {
 } = require("../lib/aiCredits");
 const { hasActiveSubscription } = require("../lib/subscription");
 
-function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, imageCount = 0, premiumOnly = false }) {
+function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxInputChars = null, imageCount = 0, premiumOnly = false }) {
   return async function reserveCredits(req, res, next) {
     try {
       const requiresPremium = typeof premiumOnly === "function" ? premiumOnly(req) : premiumOnly;
@@ -14,7 +14,12 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, image
         return res.status(403).json({ error: "Cette fonctionnalité est réservée à l’abonnement Premium.", code: "PREMIUM_REQUIRED" });
       }
       const text = typeof inputText === "function" ? inputText(req) : (inputText || "");
-      const chars = typeof text === "string" ? text.length : 0;
+      const measuredChars = typeof text === "string" ? text.length : 0;
+      // Réserve aussi une enveloppe pour le contexte serveur (historique/prompt),
+      // lorsqu'une route connaît une borne prudente supérieure à l'entrée client.
+      const chars = Number.isSafeInteger(maxInputChars) && maxInputChars > 0
+        ? Math.max(measuredChars, maxInputChars)
+        : measuredChars;
       const images = typeof imageCount === "function" ? imageCount(req) : imageCount;
       const credits = estimateReservationCredits({
         feature,

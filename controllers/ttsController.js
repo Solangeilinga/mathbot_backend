@@ -94,8 +94,13 @@ async function geminiTTS(text) {
 
 async function synthesize(req, res) {
   const startedAt = Date.now();
-  const { text } = req.body;
-  if (!text?.trim()) return res.status(400).json({ error: "text requis." });
+  const { text } = req.body || {};
+  if (typeof text !== "string" || !text.trim()) {
+    return res.status(400).json({ error: "text requis." });
+  }
+  if (text.length > 4000) {
+    return res.status(400).json({ error: "Le texte à lire est trop long (4 000 caractères maximum)." });
+  }
 
   const clean = cleanText(text);
   if (!clean) return res.json({ silent: true });

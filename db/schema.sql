@@ -30,6 +30,10 @@ CREATE TRIGGER trg_users_updated_at
   BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- Les adresses email sont uniques sans tenir compte de la casse.
+-- Si des doublons historiques existent, les fusionner manuellement avant migration.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
+
 -- ── progression ────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS progression (
   id         TEXT PRIMARY KEY,
@@ -66,8 +70,10 @@ CREATE TABLE IF NOT EXISTS exercices_log (
   chapitre   VARCHAR(100) NOT NULL,
   correct    BOOLEAN NOT NULL,
   xp_gagne   INTEGER DEFAULT 0,
+  verified   BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE exercices_log ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- ── exam_results ───────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS exam_results (
@@ -78,8 +84,10 @@ CREATE TABLE IF NOT EXISTS exam_results (
   total         INTEGER NOT NULL,
   percentage   INTEGER NOT NULL,
   temps_restant INTEGER DEFAULT 0,
+  verified      BOOLEAN NOT NULL DEFAULT FALSE,
   created_at    TIMESTAMP DEFAULT NOW()
 );
+ALTER TABLE exam_results ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_exam_user_chapitre ON exam_results (user_id, chapitre);
 
 -- ── exam_subjects ──────────────────────────────────────────────────────────────

@@ -38,7 +38,10 @@ app.use(
 app.use(express.json({
   limit: "15mb",
   verify(req, res, buf) {
-    req.rawBody = Buffer.from(buf);
+    // Le corps brut n'est conservé que pour le webhook qui vérifie sa signature.
+    if (req.originalUrl.split("?")[0] === "/api/billing/webhook") {
+      req.rawBody = Buffer.from(buf);
+    }
   },
 }));
 

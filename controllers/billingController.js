@@ -179,6 +179,18 @@ async function activatePaidOrder(order, session) {
     const current = locked.rows[0];
     if (!current) throw new Error("Commande de paiement introuvable.");
     if (current.status === "paid") return { activated: true, alreadyProcessed: true };
+    if (current.status !== "pending") throw new Error("Cette commande n'est plus payable.");
+    if (current.checkout_session_id && String(current.checkout_session_id) !== String(session.id || "")) {
+      throw new Error("La session SebPay ne correspond pas à la commande.");
+    }
+
+    // Verrou utilisateur : deux paiements simultanés ne peuvent pas calculer
+    // leur période d'abonnement à partir de la même date d'expiration.
+    const userLock = await client.query(
+      toPgSql("SELECT id FROM users WHERE id = ? FOR UPDATE"),
+      [current.user_id]
+    );
+    if (!userLock.rows[0]) throw new Error("Utilisateur associé au paiement introuvable.");
 
     await client.query(
       toPgSql(

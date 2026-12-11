@@ -28,58 +28,47 @@ async function logExercice(req, res) {
   }
 
   const chapitreNormalise = chapitre.trim();
-  const xpGagne = correct ? 20 : 5;
 
   try {
+    // "correct" vient du navigateur : il n'est pas une preuve de bonne réponse.
+    // Tant que les exercices ne sont pas générés et corrigés côté serveur avec
+    // un identifiant de tentative, on enregistre seulement une tentative neutre.
     const result = await withTransaction(async (client, toPgSql) => {
-      // Garantit l'existence de la ligne avant de mettre à jour les statistiques.
       await client.query(
         toPgSql("INSERT INTO progression (id, user_id, chapitre) VALUES (?, ?, ?) ON CONFLICT (user_id, chapitre) DO NOTHING"),
         [uuidv4(), userId, chapitreNormalise]
       );
 
       await client.query(
-        toPgSql("INSERT INTO exercices_log (user_id, chapitre, correct, xp_gagne) VALUES (?, ?, ?, ?)"),
-        [userId, chapitreNormalise, correct, xpGagne]
+        toPgSql("INSERT INTO exercices_log (user_id, chapitre, correct, xp_gagne, verified) VALUES (?, ?, FALSE, 0, FALSE)"),
+        [userId, chapitreNormalise]
       );
 
       const progressionResult = await client.query(
         toPgSql(`UPDATE progression
          SET exercices = exercices + 1,
-             reussites = reussites + CASE WHEN ? THEN 1 ELSE 0 END,
-             score = ROUND(
-               100.0 * (reussites + CASE WHEN ? THEN 1 ELSE 0 END)
-               / (exercices + 1)
-             )::integer,
              updated_at = NOW()
          WHERE user_id = ? AND chapitre = ?
          RETURNING exercices, reussites, score`),
-        [correct, correct, userId, chapitreNormalise]
+        [userId, chapitreNormalise]
       );
 
       const userResult = await client.query(
-        toPgSql(`UPDATE users
-         SET xp = xp + ?,
-             niveau = GREATEST(1, FLOOR((xp + ?) / 100.0)::integer + 1),
-             updated_at = NOW()
-         WHERE id = ?
-         RETURNING xp, niveau`),
-        [xpGagne, xpGagne, userId]
+        toPgSql("SELECT xp, niveau FROM users WHERE id = ?"),
+        [userId]
       );
-
-      if (!userResult.rows[0]) {
-        throw new Error("Utilisateur introuvable pendant l'enregistrement de la progression.");
-      }
+      if (!userResult.rows[0]) throw new Error("Utilisateur introuvable.");
 
       return { user: userResult.rows[0], progression: progressionResult.rows[0] };
     });
 
     return res.json({
-      xpGagne,
+      xpGagne: 0,
       xp: result.user.xp,
       niveau: result.user.niveau,
       progression: result.progression,
-      message: correct ? "Bonne réponse ! +20 XP 🎉" : "Bonne tentative ! +5 XP 💪",
+      verified: false,
+      message: "Tentative enregistrée. Les points et la réussite seront validés lorsque l'exercice sera corrigé par le serveur.",
     });
   } catch (err) {
     console.error("[progression/logExercice]", err.message);
