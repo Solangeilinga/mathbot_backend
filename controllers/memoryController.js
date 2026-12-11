@@ -45,7 +45,7 @@ async function updateMemory(req, res) {
     if (!(await hasActiveSubscription(req.user.id))) {
       return res.status(403).json({ error: "Le profil pédagogique personnalisé est réservé aux abonnés Premium." });
     }
-    const profil = await generateMemory(req.user.id, chapitre.trim());
+    const profil = await generateMemory(req.user.id, chapitre.trim(), req.aiCreditReservation?.id || null);
     if (!profil) {
       return res.json({ message: "Profil récemment actualisé ou pas assez d'échanges pour le générer.", profil: null });
     }
