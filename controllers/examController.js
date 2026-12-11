@@ -122,14 +122,10 @@ async function loadAttempt(req, res, next) {
 async function submitAttempt(req, res) {
   const attempt = req.examAttempt;
   const userId = req.user.id;
-  const { answers, timeRemaining = 0 } = req.body || {};
+  const { answers } = req.body || {};
   if (typeof answers !== "string" || !answers.trim() || answers.length > 20000) {
     return res.status(400).json({ error: "Les réponses sont requises (20 000 caractères maximum)." });
   }
-  if (!Number.isInteger(timeRemaining) || timeRemaining < 0 || timeRemaining > (attempt.mode === "demo" ? DEMO_DURATION_SECONDS : ATTEMPT_MAX_HOURS * 3600)) {
-    return res.status(400).json({ error: "Le temps restant est invalide." });
-  }
-
   try {
     const correction = await completeChat({
       systemPrompt: CORRECTION_SYSTEM_PROMPT + `
@@ -159,7 +155,7 @@ SÉCURITÉ DE CORRECTION :
 
     const result = await withTransaction(async (client, toPgSql) => {
       const locked = await client.query(
-        toPgSql("SELECT status, expires_at, mode, chapitre FROM exam_attempts WHERE id = ? AND user_id = ? FOR UPDATE"),
+        toPgSql("SELECT status, expires_at, started_at, mode, chapitre FROM exam_attempts WHERE id = ? AND user_id = ? FOR UPDATE"),
         [attempt.id, userId]
       );
       const current = locked.rows[0];
@@ -189,6 +185,12 @@ SÉCURITÉ DE CORRECTION :
         }
       }
 
+      // Sérialise les récompenses par élève et chapitre pour qu'une seule
+      // tentative simultanée puisse recevoir le bonus de première tentative.
+      await client.query(
+        toPgSql("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))"),
+        [userId, current.chapitre]
+      );
       const prior = await client.query(
         toPgSql("SELECT COUNT(*) AS cnt FROM exam_results WHERE user_id = ? AND chapitre = ? AND verified = TRUE"),
         [userId, current.chapitre]
@@ -198,11 +200,15 @@ SÉCURITÉ DE CORRECTION :
         ? (grade.percentage >= 60 ? 50 : 25)
         : (grade.percentage >= 60 ? 10 : 5);
 
+      const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(current.started_at).getTime()) / 1000));
+      const serverTimeRemaining = current.mode === "demo"
+        ? Math.max(0, DEMO_DURATION_SECONDS - elapsedSeconds)
+        : 0;
       await client.query(
         toPgSql(`INSERT INTO exam_results
           (user_id, chapitre, score, total, percentage, temps_restant, verified, created_at)
           VALUES (?, ?, ?, 20, ?, ?, TRUE, NOW())`),
-        [userId, current.chapitre, grade.note, grade.percentage, timeRemaining]
+        [userId, current.chapitre, grade.note, grade.percentage, serverTimeRemaining]
       );
 
       await client.query(
