@@ -106,6 +106,7 @@ async function synthesize(req, res) {
       await recordAiUsage({
         userId: req.user.id,
         feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
         provider: "elevenlabs",
         model: "eleven_flash_v2_5",
         inputChars: clean.length,
