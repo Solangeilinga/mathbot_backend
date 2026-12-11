@@ -60,11 +60,11 @@ async function startAttempt(req, res) {
           err.code = "FREE_DEMO_ALREADY_USED";
           throw err;
         }
-        const active = await client.query(
-          toPgSql("SELECT id FROM exam_attempts WHERE user_id = ? AND mode = 'demo' AND status = 'started' AND expires_at > NOW() FOR UPDATE"),
+        const priorDemoAttempt = await client.query(
+          toPgSql("SELECT id FROM exam_attempts WHERE user_id = ? AND mode = 'demo' LIMIT 1 FOR UPDATE"),
           [userId]
         );
-        if (active.rowCount > 0) {
+        if (priorDemoAttempt.rowCount > 0) {
           const err = new Error("DEMO_ALREADY_STARTED");
           err.code = "DEMO_ALREADY_STARTED";
           throw err;
@@ -171,14 +171,22 @@ async function submitAttempt(req, res) {
       }
 
       if (current.mode === "demo") {
-        const completed = await client.query(
-          toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND completed_at IS NULL RETURNING user_id"),
+        const demoUse = await client.query(
+          toPgSql("SELECT completed_at FROM free_exam_demo_uses WHERE user_id = ? FOR UPDATE"),
           [userId]
         );
-        if (completed.rowCount !== 1 && !(await hasActiveSubscription(userId))) {
-          const err = new Error("FREE_DEMO_ALREADY_USED");
-          err.code = "FREE_DEMO_ALREADY_USED";
-          throw err;
+        // Une tentative premium n'a pas de réservation dans free_exam_demo_uses.
+        // Une tentative gratuite, elle, doit consommer sa réservation une seule fois.
+        if (demoUse.rowCount > 0) {
+          if (demoUse.rows[0].completed_at) {
+            const err = new Error("FREE_DEMO_ALREADY_USED");
+            err.code = "FREE_DEMO_ALREADY_USED";
+            throw err;
+          }
+          await client.query(
+            toPgSql("UPDATE free_exam_demo_uses SET completed_at = NOW() WHERE user_id = ? AND completed_at IS NULL"),
+            [userId]
+          );
         }
       }
 
