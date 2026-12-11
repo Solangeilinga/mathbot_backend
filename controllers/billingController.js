@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const { v4: uuidv4 } = require("uuid");
 const { query, queryOne, withTransaction } = require("../lib/db");
+const { getCreditBalance } = require("../lib/aiCredits");
 
 const PLANS = Object.freeze({
   monthly: { code: "monthly", label: "Mensuel", amount: 1500, durationMonths: 1 },
@@ -66,7 +67,10 @@ async function getPlans(req, res) {
 
 async function getMySubscription(req, res) {
   try {
-    const subscription = await getCurrentSubscription(req.user.id);
+    const [subscription, credits] = await Promise.all([
+      getCurrentSubscription(req.user.id),
+      getCreditBalance(req.user.id),
+    ]);
     const recentOrders = await query(
       "SELECT id, plan_code, amount, currency, status, created_at, paid_at " +
         "FROM payment_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 5",
@@ -75,6 +79,7 @@ async function getMySubscription(req, res) {
     return res.json({
       subscription: subscription || null,
       isPremium: Boolean(subscription),
+      credits,
       recentOrders,
     });
   } catch (err) {
