@@ -57,6 +57,7 @@ async function analyze(req, res) {
           chapitre: chapitreNormalise,
           queryText: exerciseText.trim(),
           topK: 3,
+          signal: req.aiAbortSignal,
           onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
         })
       : [];
@@ -93,6 +94,7 @@ async function analyze(req, res) {
         systemPrompt: exerciseContext.systemPrompt,
         messages: exerciseContext.messages,
         maxTokens: 2600, temperature: 0.7,
+        signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "exercise_text_correction", reservationId: req.aiCreditReservation?.id }),
       });
     }
