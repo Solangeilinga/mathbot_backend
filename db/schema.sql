@@ -194,6 +194,32 @@ CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
   ON ai_credit_reservations (created_at) WHERE status = 'pending';
 
 
+-- Tentatives d'examen créées et contrôlées côté serveur.
+CREATE TABLE IF NOT EXISTS exam_attempts (
+  id             UUID PRIMARY KEY,
+  user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  subject_id     BIGINT NOT NULL REFERENCES exam_subjects(id),
+  session        VARCHAR(50) NOT NULL,
+  chapitre       VARCHAR(100) NOT NULL,
+  sujet_snapshot TEXT NOT NULL,
+  mode           VARCHAR(20) NOT NULL CHECK (mode IN ('annale', 'demo')),
+  status         VARCHAR(20) NOT NULL DEFAULT 'started'
+                 CHECK (status IN ('started', 'submitted', 'expired', 'cancelled')),
+  awarded_xp     INTEGER NOT NULL DEFAULT 0 CHECK (awarded_xp >= 0),
+  started_at     TIMESTAMP NOT NULL DEFAULT NOW(),
+  expires_at     TIMESTAMP NOT NULL,
+  submitted_at   TIMESTAMP,
+  created_at     TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_exam_attempts_user_status
+  ON exam_attempts (user_id, status, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exam_attempts_subject
+  ON exam_attempts (subject_id, created_at DESC);
+
+-- Les notes peuvent comporter des demi-points ou quarts de point.
+ALTER TABLE exam_results
+  ALTER COLUMN score TYPE NUMERIC(5,2) USING score::NUMERIC(5,2);
+
 -- Un seul examen blanc de démonstration par compte gratuit.
 CREATE TABLE IF NOT EXISTS free_exam_demo_uses (
   user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
