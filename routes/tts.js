@@ -3,7 +3,8 @@ const router = express.Router();
 const ttsController = require("../controllers/ttsController");
 const { authMiddleware } = require("../middlewares/auth");
 const { ttsLimiter } = require("../middlewares/rateLimit");
+const { aiCreditsMiddleware } = require("../middlewares/aiCredits");
 
-router.post("/", authMiddleware, ttsLimiter, ttsController.synthesize);
+router.post("/", authMiddleware, ttsLimiter, aiCreditsMiddleware({ feature: "text_to_speech", maxOutputTokens: 0, inputText: (req) => req.body?.text || "" }), ttsController.synthesize);
 
 module.exports = router;
