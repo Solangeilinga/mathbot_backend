@@ -164,6 +164,13 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (featur
 ALTER TABLE ai_usage_logs
   ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
 
+-- Migration idempotente : autoriser aussi les flux IA interrompus après émission.
+ALTER TABLE ai_usage_logs
+  DROP CONSTRAINT IF EXISTS ai_usage_logs_status_check;
+ALTER TABLE ai_usage_logs
+  ADD CONSTRAINT ai_usage_logs_status_check
+  CHECK (status IN ('success', 'partial', 'error'));
+
 -- ── Budgets IA mensuels et réservations ───────────────────────────────────────
 -- 1 crédit représente AI_CREDIT_USD (défaut : 0,00001 USD).
 -- Les budgets par défaut sont configurables via AI_FREE_MONTHLY_CREDITS et
