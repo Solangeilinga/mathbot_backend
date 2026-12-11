@@ -188,19 +188,28 @@ async function sendMessage(req, res) {
 async function getHistory(req, res) {
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
-    const rows = await query(
-      `SELECT role, content, created_at
-       FROM (
-         SELECT id, role, content, created_at
-         FROM conversation_history
-         WHERE user_id = ? AND chapitre = ?
-         ORDER BY created_at DESC, id DESC
-         LIMIT 50
-       ) recent
-       ORDER BY created_at ASC, id ASC`,
-      [req.user.id, chapitre]
-    );
-    return res.json({ history: rows });
+    const premium = await hasActiveSubscription(req.user.id);
+    const rows = premium
+      ? await query(
+          `SELECT role, content, created_at
+           FROM conversation_history
+           WHERE user_id = ? AND chapitre = ?
+           ORDER BY created_at ASC, id ASC`,
+          [req.user.id, chapitre]
+        )
+      : await query(
+          `SELECT role, content, created_at
+           FROM (
+             SELECT id, role, content, created_at
+             FROM conversation_history
+             WHERE user_id = ? AND chapitre = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT 20
+           ) recent
+           ORDER BY created_at ASC, id ASC`,
+          [req.user.id, chapitre]
+        );
+    return res.json({ history: rows, limited: !premium, visibleMessages: rows.length });
   } catch (err) {
     console.error("[chat/history]", err.message);
     return res.status(500).json({ error: "Erreur serveur." });
