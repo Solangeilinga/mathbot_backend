@@ -19,13 +19,20 @@ async function startDemo(req, res) {
     if (session !== latestSession) {
       return res.status(403).json({ error: "La démonstration gratuite doit utiliser la session la plus récente.", code: "PREMIUM_REQUIRED" });
     }
-    const result = await query(
+    await query(
       `INSERT INTO free_exam_demo_uses (user_id, exam_session)
-       VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING RETURNING user_id`,
+       VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING`,
       [userId, session]
     );
-    if (!result.length) {
+    const existing = await queryOne(
+      "SELECT exam_session, completed_at FROM free_exam_demo_uses WHERE user_id = ?",
+      [userId]
+    );
+    if (!existing || existing.completed_at) {
       return res.status(403).json({ error: "Tu as déjà utilisé ta démonstration gratuite. Passe à Premium pour accéder aux simulations complètes.", code: "FREE_DEMO_ALREADY_USED" });
+    }
+    if (existing.exam_session !== session) {
+      return res.status(403).json({ error: "Ta démonstration gratuite est déjà associée à une autre session.", code: "FREE_DEMO_ALREADY_USED" });
     }
     return res.json({ allowed: true, isPremium: false, demo: "started" });
   } catch (err) {
