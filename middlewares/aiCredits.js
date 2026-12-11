@@ -34,14 +34,26 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
       });
       req.aiCreditReservation = reservation;
 
-      let finalized = false;
+      let finalizePromise = null;
       const finalize = async (aborted = false) => {
-        if (finalized) return;
-        finalized = true;
+        if (finalizePromise) return finalizePromise;
+        finalizePromise = (async () => {
+          // Une transaction échouée laisse la réservation pending : une seconde
+          // tentative immédiate est sûre, finalizeAiReservation étant idempotente.
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              await finalizeAiReservation(reservation.id, { chargeReservedOnAbort: aborted });
+              return true;
+            } catch (err) {
+              console.error(`[ai-credits] finalisation impossible (tentative ${attempt}/2) :`, err.message);
+              if (attempt === 2) throw err;
+            }
+          }
+        })();
         try {
-          await finalizeAiReservation(reservation.id, { chargeReservedOnAbort: aborted });
-        } catch (err) {
-          console.error("[ai-credits] finalisation impossible :", err.message);
+          await finalizePromise;
+        } catch (_) {
+          finalizePromise = null;
         }
       };
       res.once("finish", () => { void finalize(false); });
