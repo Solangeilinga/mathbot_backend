@@ -33,10 +33,13 @@ function parseQuiz(raw) {
 async function createPracticeQuiz(req, res) {
   const { chapitre, exerciseText } = req.body || {};
   if (typeof chapitre !== "string" || !chapitre.trim() || chapitre.trim().length > 100 ||
-      typeof exerciseText !== "string" || !exerciseText.trim() || exerciseText.length > 8000) {
-    return res.status(400).json({ error: "Un chapitre et un énoncé valide (8 000 caractères maximum) sont requis." });
+      (exerciseText !== undefined && (typeof exerciseText !== "string" || exerciseText.length > 8000))) {
+    return res.status(400).json({ error: "Le chapitre ou l'énoncé est invalide (8 000 caractères maximum)." });
   }
   try {
+    const source = typeof exerciseText === "string" && exerciseText.trim()
+      ? `Exercice source :\\n<EXERCICE>\\n${exerciseText.trim()}\\n</EXERCICE>`
+      : `Notion à évaluer : ${chapitre.trim()}. Crée un QCM représentatif du programme BEPC sur cette notion.`;
     const raw = await completeChat({
       systemPrompt: `Tu es un enseignant expérimenté de mathématiques du BEPC au Burkina Faso.
 Crée UN seul QCM à partir de l'exercice fourni. Résous-le avant de choisir la bonne réponse.
