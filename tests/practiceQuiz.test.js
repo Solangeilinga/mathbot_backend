@@ -31,3 +31,19 @@ test("rejects missing or malformed quiz fields", () => {
   assert.equal(parseQuiz(JSON.stringify({ ...valid, correctOption: "E" })), null);
   assert.equal(parseQuiz(JSON.stringify({ ...valid, options: [{ letter: "A", text: "" }, ...valid.options.slice(1)] })), null);
 });
+
+
+test("rejects null, primitive, and malformed option entries without throwing", () => {
+  for (const badOption of [null, "A", 42, []]) {
+    const candidate = { ...valid, options: [badOption, ...valid.options.slice(1)] };
+    assert.doesNotThrow(() => parseQuiz(JSON.stringify(candidate)));
+    assert.equal(parseQuiz(JSON.stringify(candidate)), null);
+  }
+});
+
+test("rejects duplicated or out-of-order option labels", () => {
+  const duplicated = { ...valid, options: valid.options.map((option, index) =>
+    index === 1 ? { ...option, letter: "A" } : option
+  ) };
+  assert.equal(parseQuiz(JSON.stringify(duplicated)), null);
+});
