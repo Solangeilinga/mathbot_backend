@@ -81,24 +81,37 @@ async function geminiTTS(text, signal) {
   let res;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      contents: [
-        { parts: [{ text: prompt }] },
-      ],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } },
-      },
-    }),
-    signal: controller.signal,
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } },
+        },
+      }),
+      signal: controller.signal,
     });
+    const parsed = await res.json();
+    if (parsed.error) throw new Error(parsed.error.message);
+    const inline = parsed.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    if (!inline?.data) throw new Error("Pas d'audio Gemini");
+
+    const rate = Number(/rate=(\\d+)/i.exec(inline.mimeType || "")?.[1]) || 24000;
+    const pcm = Buffer.from(inline.data, "base64");
+    const wav = pcmToWav(pcm, rate);
+    const audioDurationSeconds = pcm.length / (rate * 2);
+    return {
+      audio: wav.toString("base64"),
+      mime: "audio/wav",
+      inputChars: prompt.length,
+      inputTokens: Math.ceil(prompt.length / 4),
+      outputTokens: Math.ceil(audioDurationSeconds * 25),
+    };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abortUpstream);
   }
-  const parsed = await res.json();
   if (parsed.error) throw new Error(parsed.error.message);
   const inline = parsed.candidates?.[0]?.content?.parts?.[0]?.inlineData;
   if (!inline?.data) throw new Error("Pas d'audio Gemini");
