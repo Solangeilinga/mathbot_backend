@@ -5,6 +5,7 @@ const { completeChat, analyzeImage, getGeminiClient, isRateLimitError } = requir
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
+const { fitChatContext } = require("../lib/chatContext");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
@@ -66,15 +67,26 @@ async function analyze(req, res) {
       if (!getGeminiClient()) {
         return res.status(503).json({ error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image." });
       }
+      const imageContext = fitChatContext({
+        systemPrompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        messages: [{ role: "user", content: "" }],
+        maxInputChars: (hasText ? 15000 + exerciseText.length : 15000),
+      });
       reply = await analyzeImage({
         imageBase64, mimeType: imageType || "image/jpeg",
-        prompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        prompt: imageContext.systemPrompt,
         onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
     } else {
       const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText.trim()}\n\nAnalyse-le et suis le format demandé.`;
+      const exerciseContext = fitChatContext({
+        systemPrompt,
+        messages: [{ role: "user", content: userMessage }],
+        maxInputChars: 16000 + exerciseText.length,
+      });
       reply = await completeChat({
-        systemPrompt, messages: [{ role: "user", content: userMessage }],
+        systemPrompt: exerciseContext.systemPrompt,
+        messages: exerciseContext.messages,
         maxTokens: 2600, temperature: 0.7,
         onUsage: usageRecorder({ userId, feature: "exercise_text_correction", reservationId: req.aiCreditReservation?.id }),
       });
