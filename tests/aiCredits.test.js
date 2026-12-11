@@ -5,6 +5,7 @@ const {
   usdToCredits,
   getMonthlyAllowance,
   estimateReservationCredits,
+  calculateLateSettlementAdjustment,
 } = require("../lib/aiCredits");
 const { estimateAiCost } = require("../lib/aiPricing");
 
@@ -177,4 +178,28 @@ test("TTS without a configured provider keeps only the minimum reservation", () 
     if (previousElevenLabs !== undefined) process.env.ELEVENLABS_API_KEY = previousElevenLabs;
     if (previousGemini !== undefined) process.env.GEMINI_API_KEY = previousGemini;
   }
+});
+
+test("late usage after an aborted settlement charges only the amount above the reservation", () => {
+  assert.equal(calculateLateSettlementAdjustment({
+    oldActualCredits: 40,
+    addedCredits: 30,
+    reservedCredits: 100,
+    settledWithReserved: true,
+  }), 0);
+  assert.equal(calculateLateSettlementAdjustment({
+    oldActualCredits: 80,
+    addedCredits: 50,
+    reservedCredits: 100,
+    settledWithReserved: true,
+  }), 30);
+});
+
+test("late usage after a normal settlement is fully added", () => {
+  assert.equal(calculateLateSettlementAdjustment({
+    oldActualCredits: 40,
+    addedCredits: 30,
+    reservedCredits: 100,
+    settledWithReserved: false,
+  }), 30);
 });
