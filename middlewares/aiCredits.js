@@ -50,7 +50,8 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
           abortController.abort(new Error("Client disconnected"));
         }
       };
-      req.once("aborted", abortRequest);
+      if (req.aborted) abortRequest();
+      else req.once("aborted", abortRequest);
       res.once("close", () => {
         if (!res.writableFinished) abortRequest();
       });
