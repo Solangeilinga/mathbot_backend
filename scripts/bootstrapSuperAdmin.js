@@ -9,7 +9,9 @@ async function bootstrap() {
     throw new Error("Définis BOOTSTRAP_ADMIN_EMAIL avec l'adresse du compte à promouvoir.");
   }
 
-  const result = await withTransaction(async (client) => {\n    // Serialize simultaneous bootstrap attempts, including when no admin row exists yet.\n    await client.query("SELECT pg_advisory_xact_lock(716204, 1)");
+  const result = await withTransaction(async (client) => {
+    // Serialize simultaneous bootstrap attempts, including when no admin row exists yet.
+    await client.query("SELECT pg_advisory_xact_lock(716204, 1)");
     const found = await client.query(
       "SELECT id, email, role FROM users WHERE LOWER(email) = LOWER($1) FOR UPDATE",
       [email]
