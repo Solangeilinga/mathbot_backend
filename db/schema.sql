@@ -299,3 +299,7 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_audit_actor ON admin_audit_logs (actor_user_id, created_at DESC);
+
+-- Un seul compte super administrateur peut exister à la fois.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_super_admin
+  ON users (role) WHERE role = 'super_admin';
