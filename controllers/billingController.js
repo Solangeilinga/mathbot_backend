@@ -93,6 +93,7 @@ async function createCheckout(req, res) {
   if (!plan) return res.status(400).json({ error: "Formule d'abonnement invalide." });
 
   let orderId;
+  let sessionCreated = false;
   try {
     if (!process.env.SEBPAY_PUBLIC_KEY || !process.env.SEBPAY_SECRET_KEY) {
       return res.status(503).json({ error: "Le paiement n'est pas encore configuré." });
@@ -127,6 +128,9 @@ async function createCheckout(req, res) {
       }),
     });
 
+    // Dès que SebPay fournit un identifiant, le paiement peut déjà exister
+    // chez le prestataire : ne plus marquer la commande failed en cas d’erreur DB.
+    sessionCreated = Boolean(session && session.id);
     if (!session.id || !session.checkout_url) {
       throw new Error("SebPay n'a pas retourné de lien de paiement valide.");
     }
@@ -142,7 +146,7 @@ async function createCheckout(req, res) {
       expiresAt: session.expires_at || null,
     });
   } catch (err) {
-    if (orderId) {
+    if (orderId && !sessionCreated) {
       await query(
         "UPDATE payment_orders SET status = 'failed', failure_reason = ?, updated_at = NOW() WHERE id = ? AND status = 'pending'",
         [String(err.message || "Erreur SebPay").slice(0, 500), orderId]
