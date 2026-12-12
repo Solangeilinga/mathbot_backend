@@ -6,6 +6,7 @@ const {
   getMonthlyAllowance,
   estimateReservationCredits,
   calculateLateSettlementAdjustment,
+  calculateAbandonedReservationCharge,
 } = require("../lib/aiCredits");
 const { estimateAiCost } = require("../lib/aiPricing");
 
@@ -202,4 +203,10 @@ test("late usage after a normal settlement is fully added", () => {
     reservedCredits: 100,
     settledWithReserved: false,
   }), 30);
+});
+
+test("expired reservations settle at the greater of measured usage and reserved credits", () => {
+  assert.equal(calculateAbandonedReservationCharge({ actualCredits: 30, reservedCredits: 100 }), 100);
+  assert.equal(calculateAbandonedReservationCharge({ actualCredits: 140, reservedCredits: 100 }), 140);
+  assert.equal(calculateAbandonedReservationCharge({ actualCredits: 0, reservedCredits: 100 }), 100);
 });
