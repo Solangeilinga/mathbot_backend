@@ -202,6 +202,12 @@ CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
 -- Permet de régulariser un usage IA reçu après la fermeture prématurée de la réponse.
 ALTER TABLE ai_credit_reservations
   ADD COLUMN IF NOT EXISTS settled_with_reserved BOOLEAN NOT NULL DEFAULT FALSE;
+-- Bail de cinq minutes : un heartbeat le renouvelle tant que la requête IA est active.
+ALTER TABLE ai_credit_reservations
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMP NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes');
+CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_expired_lease
+  ON ai_credit_reservations (lease_expires_at)
+  WHERE status = 'pending';
 
 
 -- QCM d'entraînement générés et corrigés côté serveur.
