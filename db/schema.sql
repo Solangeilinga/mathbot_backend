@@ -278,3 +278,24 @@ CREATE TABLE IF NOT EXISTS free_exam_demo_uses (
   claimed_at   TIMESTAMP NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMP
 );
+
+
+-- ── Administration, rôles et suspension de comptes ───────────────────────────
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'student'
+  CHECK (role IN ('super_admin', 'admin', 'support', 'student'));
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS account_status VARCHAR(20) NOT NULL DEFAULT 'active'
+  CHECK (account_status IN ('active', 'suspended'));
+CREATE INDEX IF NOT EXISTS idx_users_role_status ON users (role, account_status);
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  action VARCHAR(80) NOT NULL,
+  target_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_actor ON admin_audit_logs (actor_user_id, created_at DESC);
