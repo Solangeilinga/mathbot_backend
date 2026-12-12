@@ -74,7 +74,9 @@ async function login(req, res) {
     const user = await queryOne("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", [email]);
     if (!user) return res.status(401).json({ error: "Email ou mot de passe incorrect." });
 
-    if (user.account_status && user.account_status !== "active") return res.status(403).json({ error: "Ce compte est suspendu." });\n\n    const match = await bcrypt.compare(password, user.password);
+    if (user.account_status && user.account_status !== "active") return res.status(403).json({ error: "Ce compte est suspendu." });
+
+    const match = await bcrypt.compare(password, user.password);
     if (!match) return res.status(401).json({ error: "Email ou mot de passe incorrect." });
 
     const token = signToken({ id: user.id });
