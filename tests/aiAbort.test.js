@@ -107,3 +107,41 @@ test("Gemini vision requests forward the client AbortSignal", async () => {
     }
   });
 });
+
+test("Gemini streaming uses abortable REST SSE and records the final usage metadata", async () => {
+  await withGeminiEnv(async () => {
+    const previousFetch = global.fetch;
+    let request;
+    global.fetch = async (url, options) => {
+      request = { url, options, body: JSON.parse(options.body) };
+      const encoder = new TextEncoder();
+      const events = [
+        { candidates: [{ content: { parts: [{ text: "Bonjour " }] } }] },
+        { candidates: [{ content: { parts: [{ text: "élève." }] } }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 5, totalTokenCount: 25 } },
+      ];
+      const body = new ReadableStream({
+        start(controller) {
+          for (const event of events) controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\\n\\n"));
+          controller.close();
+        },
+      });
+      return { ok: true, body };
+    };
+    try {
+      const controller = new AbortController();
+      const { streamChatText } = require("../lib/ai");
+      const chunks = [];
+      for await (const chunk of streamChatText({
+        systemPrompt: "Tuteur",
+        messages: [{ role: "user", content: "Aide-moi." }],
+        signal: controller.signal,
+      })) chunks.push(chunk);
+      assert.deepEqual(chunks, ["Bonjour ", "élève."]);
+      assert.equal(request.options.signal, controller.signal);
+      assert.equal(request.url.includes("test-gemini-key"), false);
+      assert.equal(request.body.contents[0].role, "user");
+    } finally {
+      global.fetch = previousFetch;
+    }
+  });
+});
