@@ -209,6 +209,16 @@ CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_expired_lease
   ON ai_credit_reservations (lease_expires_at)
   WHERE status = 'pending';
 
+-- Chaque événement fournisseur ne peut régler une réservation qu'une seule fois.
+CREATE TABLE IF NOT EXISTS ai_credit_usage_events (
+  event_id       UUID PRIMARY KEY,
+  reservation_id UUID NOT NULL REFERENCES ai_credit_reservations(id) ON DELETE CASCADE,
+  credits        BIGINT NOT NULL CHECK (credits > 0),
+  created_at     TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_credit_usage_events_reservation
+  ON ai_credit_usage_events (reservation_id, created_at DESC);
+
 
 -- QCM d'entraînement générés et corrigés côté serveur.
 CREATE TABLE IF NOT EXISTS exercise_quizzes (
