@@ -8,7 +8,8 @@ router.get("/overview", controller.overview);
 router.get("/users", controller.listUsers);
 router.get("/payments", controller.listPayments);
 router.get("/ai-usage", controller.listAiUsage);
-router.get("/audit-logs", controller.listAuditLogs);\nrouter.get("/learning", controller.learning);
+router.get("/audit-logs", controller.listAuditLogs);
+router.get("/learning", controller.learning);
 
 // Les comptes support ont un accès en lecture seule.
 router.patch("/users/:id/status", requireRole("super_admin", "admin"), controller.updateUserStatus);
