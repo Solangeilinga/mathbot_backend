@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
   image_count     INTEGER NOT NULL DEFAULT 0,
   duration_ms     INTEGER,
   status          VARCHAR(20) NOT NULL DEFAULT 'success'
-                  CHECK (status IN ('success', 'error')),
+                  CHECK (status IN ('success', 'partial', 'error')),
   error_code      VARCHAR(100),
   metadata        JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at      TIMESTAMP NOT NULL DEFAULT NOW()
@@ -163,6 +163,17 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (featur
 -- Estimation de coût (USD) : NULL lorsque le tarif ou l'usage n'est pas connu.
 ALTER TABLE ai_usage_logs
   ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
+ALTER TABLE ai_usage_logs
+  ADD COLUMN IF NOT EXISTS event_id UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_usage_logs_event_id
+  ON ai_usage_logs (event_id);
+
+-- Migration idempotente : autoriser aussi les flux IA interrompus après émission.
+ALTER TABLE ai_usage_logs
+  DROP CONSTRAINT IF EXISTS ai_usage_logs_status_check;
+ALTER TABLE ai_usage_logs
+  ADD CONSTRAINT ai_usage_logs_status_check
+  CHECK (status IN ('success', 'partial', 'error'));
 
 -- ── Budgets IA mensuels et réservations ───────────────────────────────────────
 -- 1 crédit représente AI_CREDIT_USD (défaut : 0,00001 USD).
@@ -192,7 +203,47 @@ CREATE TABLE IF NOT EXISTS ai_credit_reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_pending
   ON ai_credit_reservations (created_at) WHERE status = 'pending';
+-- Permet de régulariser un usage IA reçu après la fermeture prématurée de la réponse.
+ALTER TABLE ai_credit_reservations
+  ADD COLUMN IF NOT EXISTS settled_with_reserved BOOLEAN NOT NULL DEFAULT FALSE;
+-- Bail de cinq minutes : un heartbeat le renouvelle tant que la requête IA est active.
+ALTER TABLE ai_credit_reservations
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMP NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes');
+CREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_expired_lease
+  ON ai_credit_reservations (lease_expires_at)
+  WHERE status = 'pending';
 
+-- Chaque événement fournisseur ne peut régler une réservation qu'une seule fois.
+CREATE TABLE IF NOT EXISTS ai_credit_usage_events (
+  event_id       UUID PRIMARY KEY,
+  reservation_id UUID NOT NULL REFERENCES ai_credit_reservations(id) ON DELETE CASCADE,
+  credits        BIGINT NOT NULL CHECK (credits > 0),
+  created_at     TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_credit_usage_events_reservation
+  ON ai_credit_usage_events (reservation_id, created_at DESC);
+
+
+-- QCM d'entraînement générés et corrigés côté serveur.
+CREATE TABLE IF NOT EXISTS exercise_quizzes (
+  id              UUID PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  chapitre        VARCHAR(100) NOT NULL,
+  question        TEXT NOT NULL,
+  options         JSONB NOT NULL,
+  correct_option  CHAR(1) NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+  explanation     TEXT NOT NULL,
+  status          VARCHAR(20) NOT NULL DEFAULT 'open'
+                  CHECK (status IN ('open', 'answered', 'expired')),
+  selected_option CHAR(1) CHECK (selected_option IN ('A', 'B', 'C', 'D')),
+  is_correct      BOOLEAN,
+  awarded_xp      INTEGER NOT NULL DEFAULT 0 CHECK (awarded_xp >= 0),
+  expires_at      TIMESTAMP NOT NULL,
+  answered_at     TIMESTAMP,
+  created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_exercise_quizzes_user_status
+  ON exercise_quizzes (user_id, status, expires_at DESC);
 
 -- Tentatives d'examen créées et contrôlées côté serveur.
 CREATE TABLE IF NOT EXISTS exam_attempts (

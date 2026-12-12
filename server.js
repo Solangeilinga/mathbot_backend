@@ -14,6 +14,7 @@ const examRoutes = require("./routes/exam");
 const subjectRoutes = require("./routes/subject");
 const exerciseRoutes = require("./routes/exercise");
 const billingRoutes = require("./routes/billing");
+const { sweepExpiredAiReservations } = require("./lib/aiCredits");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -70,4 +71,16 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log("🦉 MathBot API en écoute sur http://localhost:" + PORT);
+
+  // Récupère aussi les réservations abandonnées si le processus précédent a crashé.
+  const recoverReservations = () => {
+    sweepExpiredAiReservations()
+      .then((count) => {
+        if (count > 0) console.warn("[ai-credits] réservations abandonnées régularisées :", count);
+      })
+      .catch((err) => console.error("[ai-credits] récupération des réservations impossible :", err.message));
+  };
+  recoverReservations();
+  const recoveryInterval = setInterval(recoverReservations, 60 * 1000);
+  recoveryInterval.unref?.();
 });

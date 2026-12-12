@@ -15,7 +15,7 @@ router.post(
   aiCreditsMiddleware({
     feature: "verified_exam_correction",
     maxOutputTokens: 2600,
-    maxInputChars: 50000,
+    maxInputChars: (req) => String(req.examAttempt?.sujet_snapshot || "").length + String(req.body?.answers || "").length + 4000,
     inputText: (req) => req.body?.answers || "",
   }),
   examController.submitAttempt

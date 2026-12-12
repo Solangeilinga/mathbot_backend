@@ -93,6 +93,7 @@ async function createCheckout(req, res) {
   if (!plan) return res.status(400).json({ error: "Formule d'abonnement invalide." });
 
   let orderId;
+  let sessionCreated = false;
   try {
     if (!process.env.SEBPAY_PUBLIC_KEY || !process.env.SEBPAY_SECRET_KEY) {
       return res.status(503).json({ error: "Le paiement n'est pas encore configuré." });
@@ -127,6 +128,9 @@ async function createCheckout(req, res) {
       }),
     });
 
+    // Dès que SebPay fournit un identifiant, le paiement peut déjà exister
+    // chez le prestataire : ne plus marquer la commande failed en cas d’erreur DB.
+    sessionCreated = Boolean(session && session.id);
     if (!session.id || !session.checkout_url) {
       throw new Error("SebPay n'a pas retourné de lien de paiement valide.");
     }
@@ -142,7 +146,7 @@ async function createCheckout(req, res) {
       expiresAt: session.expires_at || null,
     });
   } catch (err) {
-    if (orderId) {
+    if (orderId && !sessionCreated) {
       await query(
         "UPDATE payment_orders SET status = 'failed', failure_reason = ?, updated_at = NOW() WHERE id = ? AND status = 'pending'",
         [String(err.message || "Erreur SebPay").slice(0, 500), orderId]
@@ -228,13 +232,43 @@ async function confirmCheckout(req, res) {
   }
 
   try {
-    const order = await queryOne(
+    // Lire d'abord la session auprès de SebPay : le navigateur peut revenir
+    // alors que l'écriture locale du checkout_session_id a échoué.
+    const session = await retrieveSebpaySession(sessionId);
+    if (String(session.id || "") !== sessionId) {
+      return res.status(409).json({ error: "La session SebPay retournée est incohérente." });
+    }
+
+    let order = await queryOne(
       "SELECT * FROM payment_orders WHERE checkout_session_id = ? AND user_id = ?",
       [sessionId, req.user.id]
     );
+    if (!order && session.external_reference) {
+      order = await queryOne(
+        "SELECT * FROM payment_orders WHERE external_reference = ? AND user_id = ?",
+        [String(session.external_reference), req.user.id]
+      );
+    }
     if (!order) return res.status(404).json({ error: "Commande de paiement introuvable." });
 
-    const session = await retrieveSebpaySession(sessionId);
+    if (
+      String(session.external_reference || "") !== String(order.external_reference) ||
+      Number(session.amount) !== Number(order.amount) ||
+      String(session.currency || "").toUpperCase() !== String(order.currency).toUpperCase()
+    ) {
+      return res.status(409).json({ error: "Les informations de la session ne correspondent pas à la commande." });
+    }
+    if (order.checkout_session_id && String(order.checkout_session_id) !== sessionId) {
+      return res.status(409).json({ error: "Cette commande est associée à une autre session SebPay." });
+    }
+    if (!order.checkout_session_id) {
+      await query(
+        "UPDATE payment_orders SET checkout_session_id = ?, updated_at = NOW() WHERE id = ? AND user_id = ? AND status = 'pending' AND checkout_session_id IS NULL",
+        [sessionId, order.id, req.user.id]
+      );
+      order = await queryOne("SELECT * FROM payment_orders WHERE id = ? AND user_id = ?", [order.id, req.user.id]);
+    }
+
     if (session.transaction_status !== "approved") {
       return res.status(202).json({
         status: session.transaction_status || "pending",
@@ -306,6 +340,9 @@ async function handleWebhook(req, res) {
 }
 
 module.exports = {
+  PLANS,
+  activatePaidOrder,
+  verifyWebhookSignature,
   getPlans,
   getMySubscription,
   createCheckout,
