@@ -163,6 +163,10 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_feature_created ON ai_usage_logs (featur
 -- Estimation de coût (USD) : NULL lorsque le tarif ou l'usage n'est pas connu.
 ALTER TABLE ai_usage_logs
   ADD COLUMN IF NOT EXISTS estimated_cost_usd NUMERIC(18, 10);
+ALTER TABLE ai_usage_logs
+  ADD COLUMN IF NOT EXISTS event_id UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_usage_logs_event_id
+  ON ai_usage_logs (event_id) WHERE event_id IS NOT NULL;
 
 -- Migration idempotente : autoriser aussi les flux IA interrompus après émission.
 ALTER TABLE ai_usage_logs
