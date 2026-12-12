@@ -3,6 +3,7 @@ const {
   estimateReservationCredits,
   reserveAiCredits,
   finalizeAiReservation,
+  renewAiReservationLease,
 } = require("../lib/aiCredits");
 const { hasActiveSubscription } = require("../lib/subscription");
 
@@ -78,8 +79,21 @@ function aiCreditsMiddleware({ feature, maxOutputTokens = 1200, inputText, maxIn
           finalizePromise = null;
         }
       };
-      res.once("finish", () => { void finalize(false); });
+      const leaseHeartbeat = setInterval(() => {
+        renewAiReservationLease(reservation.id).then((active) => {
+          if (!active) clearInterval(leaseHeartbeat);
+        }).catch((err) => {
+          console.error("[ai-credits] renouvellement du bail impossible :", err.message);
+        });
+      }, 60 * 1000);
+      leaseHeartbeat.unref?.();
+
+      res.once("finish", () => {
+        clearInterval(leaseHeartbeat);
+        void finalize(false);
+      });
       res.once("close", () => {
+        clearInterval(leaseHeartbeat);
         if (!res.writableFinished) void finalize(true);
       });
 
