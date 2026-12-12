@@ -79,7 +79,7 @@ async function updateUserStatus(req, res) {
       const found = await client.query(toPgSql("SELECT id, role, account_status FROM users WHERE id = ? FOR UPDATE"), [targetId]);
       const target = found.rows[0];
       if (!target) return null;
-      if (target.role === "super_admin" && req.user.role !== "super_admin") {
+      if (["super_admin", "admin"].includes(target.role) && req.user.role !== "super_admin") {
         const error = new Error("Seul un super administrateur peut modifier ce compte.");
         error.status = 403; throw error;
       }
@@ -176,4 +176,28 @@ async function listAuditLogs(req, res) {
   }
 }
 
-module.exports = { overview, listUsers, updateUserStatus, updateUserRole, listPayments, listAiUsage, listAuditLogs };
+
+async function learning(req, res) {
+  try {
+    const [content, attempts, progress] = await Promise.all([
+      queryOne(
+        "SELECT (SELECT COUNT(*)::int FROM exam_subjects) AS exam_subjects, " +
+        "(SELECT COUNT(*)::int FROM exercise_quizzes) AS quizzes, " +
+        "(SELECT COUNT(*)::int FROM progression) AS progression_records"
+      ),
+      query(
+        "SELECT status, COUNT(*)::int AS total FROM exam_attempts GROUP BY status ORDER BY status"
+      ),
+      queryOne(
+        "SELECT COALESCE(SUM(sessions),0)::bigint AS sessions, " +
+        "COALESCE(SUM(exercices),0)::bigint AS exercises, " +
+        "COALESCE(SUM(reussites),0)::bigint AS successes FROM progression"
+      ),
+    ]);
+    return res.json({ content, attempts, progress });
+  } catch (err) {
+    console.error("[admin/learning]", err.message);
+    return res.status(500).json({ error: "Impossible de charger les indicateurs pédagogiques." });
+  }
+}
+\nmodule.exports = { overview, listUsers, updateUserStatus, updateUserRole, listPayments, listAiUsage, listAuditLogs, learning };
