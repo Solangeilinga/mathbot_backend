@@ -81,6 +81,7 @@ async function analyze(req, res) {
       reply = await analyzeImage({
         imageBase64, mimeType: validatedImageMimeType,
         prompt: imageContext.systemPrompt,
+        signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
     } else {
