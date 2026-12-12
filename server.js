@@ -14,6 +14,7 @@ const examRoutes = require("./routes/exam");
 const subjectRoutes = require("./routes/subject");
 const exerciseRoutes = require("./routes/exercise");
 const billingRoutes = require("./routes/billing");
+const adminRoutes = require("./routes/admin");
 const { sweepExpiredAiReservations } = require("./lib/aiCredits");
 
 const app = express();
@@ -57,6 +58,7 @@ app.use("/api/exam", examRoutes);
 app.use("/api/subject", subjectRoutes);
 app.use("/api/exercise", exerciseRoutes);
 app.use("/api/billing", billingRoutes);
+app.use("/api/admin", adminRoutes);
 
 app.use((req, res) => res.status(404).json({ error: "Route introuvable." }));
 
