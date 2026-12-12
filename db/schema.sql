@@ -166,7 +166,7 @@ ALTER TABLE ai_usage_logs
 ALTER TABLE ai_usage_logs
   ADD COLUMN IF NOT EXISTS event_id UUID;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_usage_logs_event_id
-  ON ai_usage_logs (event_id) WHERE event_id IS NOT NULL;
+  ON ai_usage_logs (event_id);
 
 -- Migration idempotente : autoriser aussi les flux IA interrompus après émission.
 ALTER TABLE ai_usage_logs
