@@ -200,4 +200,5 @@ async function learning(req, res) {
     return res.status(500).json({ error: "Impossible de charger les indicateurs pédagogiques." });
   }
 }
-\nmodule.exports = { overview, listUsers, updateUserStatus, updateUserRole, listPayments, listAiUsage, listAuditLogs, learning };
+
+module.exports = { overview, listUsers, updateUserStatus, updateUserRole, listPayments, listAiUsage, listAuditLogs, learning };
