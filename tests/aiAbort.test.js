@@ -121,7 +121,7 @@ test("Gemini streaming uses abortable REST SSE and records the final usage metad
       ];
       const body = new ReadableStream({
         start(controller) {
-          for (const event of events) controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\\n\\n"));
+          for (const event of events) controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n"));
           controller.close();
         },
       });
