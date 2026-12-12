@@ -32,7 +32,7 @@ async function register(req, res) {
 
     // Crée le token avant la transaction : une configuration JWT absente
     // ne doit pas laisser un compte créé sans réponse exploitable.
-    const token = signToken({ id: userId, email, nom, prenom });
+    const token = signToken({ id: userId });
 
     // Le compte et ses cinq lignes de progression forment une seule opération.
     // En cas d'échec, PostgreSQL annule l'ensemble et évite un compte incomplet.
@@ -52,7 +52,7 @@ async function register(req, res) {
     return res.status(201).json({
       message: "Compte créé !",
       token,
-      user: { id: userId, nom, prenom, email, xp: 0, niveau: 1 },
+      user: { id: userId, nom, prenom, email, xp: 0, niveau: 1, role: "student", account_status: "active" },
     });
   } catch (err) {
     if (err.code === "23505") {
@@ -74,10 +74,10 @@ async function login(req, res) {
     const user = await queryOne("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", [email]);
     if (!user) return res.status(401).json({ error: "Email ou mot de passe incorrect." });
 
-    const match = await bcrypt.compare(password, user.password);
+    if (user.account_status && user.account_status !== "active") return res.status(403).json({ error: "Ce compte est suspendu." });\n\n    const match = await bcrypt.compare(password, user.password);
     if (!match) return res.status(401).json({ error: "Email ou mot de passe incorrect." });
 
-    const token = signToken({ id: user.id, email: user.email, nom: user.nom, prenom: user.prenom });
+    const token = signToken({ id: user.id });
     return res.json({
       message: "Connexion réussie !",
       token,
@@ -98,7 +98,7 @@ async function login(req, res) {
 
 async function me(req, res) {
   try {
-    const user = await queryOne("SELECT id, nom, prenom, email, xp, niveau FROM users WHERE id = ?", [
+    const user = await queryOne("SELECT id, nom, prenom, email, xp, niveau, role, account_status FROM users WHERE id = ?", [
       req.user.id,
     ]);
     if (!user) return res.status(404).json({ error: "Utilisateur introuvable." });
