@@ -90,6 +90,8 @@ async function login(req, res) {
         email: user.email,
         xp: user.xp,
         niveau: user.niveau,
+        role: user.role || "student",
+        account_status: user.account_status || "active",
       },
     });
   } catch (err) {
