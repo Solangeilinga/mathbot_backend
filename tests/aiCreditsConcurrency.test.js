@@ -26,38 +26,6 @@ test("PostgreSQL credit settlement is idempotent and safe under concurrency", { 
       [reservationId, userId, periodStart]
     );
 
-    await t.test("recordAiUsage is idempotent for a repeated provider event", async () => {
-      const logReservationId = require("crypto").randomUUID();
-      await pool.query(
-        "UPDATE ai_credit_accounts SET reserved_credits = reserved_credits + 100 WHERE user_id = $1 AND period_start = $2",
-        [userId, periodStart]
-      );
-      await pool.query(
-        `INSERT INTO ai_credit_reservations
-         (id, user_id, period_start, feature, reserved_credits, actual_credits, status, lease_expires_at)
-         VALUES ($1, $2, $3, 'chat_message', 100, 0, 'pending', NOW() + INTERVAL '5 minutes')`,
-        [logReservationId, userId, periodStart]
-      );
-      const { recordAiUsage } = require("../lib/aiUsage");
-      const usageEventId = require("crypto").randomUUID();
-      const payload = {
-        userId, feature: "chat_message", provider: "groq", model: "openai/gpt-oss-120b",
-        inputTokens: 1000, outputTokens: 100, reservationId: logReservationId, usageEventId,
-      };
-      await Promise.all([recordAiUsage(payload), recordAiUsage(payload)]);
-      const { rows } = await pool.query(
-        "SELECT COUNT(*)::int AS count FROM ai_usage_logs WHERE event_id = $1",
-        [usageEventId]
-      );
-      const { rows: reservationRows } = await pool.query(
-        "SELECT actual_credits FROM ai_credit_reservations WHERE id = $1",
-        [logReservationId]
-      );
-      assert.equal(rows[0].count, 1);
-      assert.ok(Number(reservationRows[0].actual_credits) > 0);
-      await finalizeAiReservation(logReservationId);
-    });
-
     await t.test("duplicate provider event charges exactly once, even concurrently", async () => {
       const eventId = require("crypto").randomUUID();
       await Promise.all([
@@ -158,6 +126,38 @@ test("PostgreSQL credit settlement is idempotent and safe under concurrency", { 
       assert.equal(Number(rows[0].spent_credits), 270);
       assert.equal(Number(rows[0].reserved_credits), 0);
     });
+    await t.test("recordAiUsage is idempotent for a repeated provider event", async () => {
+      const logReservationId = require("crypto").randomUUID();
+      await pool.query(
+        "UPDATE ai_credit_accounts SET reserved_credits = reserved_credits + 100 WHERE user_id = $1 AND period_start = $2",
+        [userId, periodStart]
+      );
+      await pool.query(
+        `INSERT INTO ai_credit_reservations
+         (id, user_id, period_start, feature, reserved_credits, actual_credits, status, lease_expires_at)
+         VALUES ($1, $2, $3, 'chat_message', 100, 0, 'pending', NOW() + INTERVAL '5 minutes')`,
+        [logReservationId, userId, periodStart]
+      );
+      const { recordAiUsage } = require("../lib/aiUsage");
+      const usageEventId = require("crypto").randomUUID();
+      const payload = {
+        userId, feature: "chat_message", provider: "groq", model: "openai/gpt-oss-120b",
+        inputTokens: 1000, outputTokens: 100, reservationId: logReservationId, usageEventId,
+      };
+      await Promise.all([recordAiUsage(payload), recordAiUsage(payload)]);
+      const { rows } = await pool.query(
+        "SELECT COUNT(*)::int AS count FROM ai_usage_logs WHERE event_id = $1",
+        [usageEventId]
+      );
+      const { rows: reservationRows } = await pool.query(
+        "SELECT actual_credits FROM ai_credit_reservations WHERE id = $1",
+        [logReservationId]
+      );
+      assert.equal(rows[0].count, 1);
+      assert.ok(Number(reservationRows[0].actual_credits) > 0);
+      await finalizeAiReservation(logReservationId);
+    });
+
   } finally {
     await pool.query("DELETE FROM users WHERE id = $1", [userId]).catch(() => {});
     await pool.end();
