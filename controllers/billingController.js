@@ -310,6 +310,9 @@ async function handleWebhook(req, res) {
 }
 
 module.exports = {
+  PLANS,
+  activatePaidOrder,
+  verifyWebhookSignature,
   getPlans,
   getMySubscription,
   createCheckout,
