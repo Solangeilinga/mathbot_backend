@@ -1,5 +1,6 @@
 // controllers/ttsController.js — Synthèse vocale : ElevenLabs (timeout 7s) → Gemini TTS → silence
 const { recordAiUsage } = require("../lib/aiUsage");
+const { randomUUID } = require("crypto");
 
 function cleanText(text) {
   return (text || "")
@@ -116,6 +117,8 @@ async function geminiTTS(text, signal) {
 
 async function synthesize(req, res) {
   const startedAt = Date.now();
+  const elevenLabsUsageEventId = randomUUID();
+  const geminiUsageEventId = randomUUID();
   const { text } = req.body || {};
   if (typeof text !== "string" || !text.trim()) {
     return res.status(400).json({ error: "text requis." });
@@ -134,6 +137,7 @@ async function synthesize(req, res) {
         userId: req.user.id,
         feature: "text_to_speech",
         reservationId: req.aiCreditReservation?.id,
+        usageEventId: elevenLabsUsageEventId,
         provider: "elevenlabs",
         model: "eleven_flash_v2_5",
         inputChars: clean.length,
@@ -167,6 +171,7 @@ async function synthesize(req, res) {
         userId: req.user.id,
         feature: "text_to_speech",
         reservationId: req.aiCreditReservation?.id,
+        usageEventId: geminiUsageEventId,
         provider: "gemini",
         model: GEMINI_TTS_MODEL,
         inputChars,
