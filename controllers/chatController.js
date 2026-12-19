@@ -83,7 +83,7 @@ async function sendMessage(req, res) {
     [{ prenom }, historyRows, profilRow, ragChunks] = await Promise.all([
       resolvePrenom(userId, req.user),
       query(
-        "SELECT role, content FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at ASC LIMIT 20",
+        "SELECT role, content FROM (SELECT role, content, created_at, id FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC, id DESC LIMIT 20) recent ORDER BY created_at ASC, id ASC",
         [userId, chapitre]
       ),
       queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
@@ -144,11 +144,8 @@ async function sendMessage(req, res) {
         [userId, chapitre, fullText]
       );
     }
-    await run("UPDATE progression SET sessions = sessions + 1 WHERE user_id = ? AND chapitre = ?", [
-      userId,
-      chapitre,
-    ]);
-
+    // Le compteur "sessions" est mis à jour lors d'une session/examen terminée,
+    // pas à chaque message envoyé au tuteur.
     const count = await queryOne(
       "SELECT COUNT(*) as cnt FROM conversation_history WHERE user_id = ? AND chapitre = ? AND role = 'assistant'",
       [userId, chapitre]
@@ -167,7 +164,7 @@ async function getHistory(req, res) {
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
     const rows = await query(
-      "SELECT role, content, created_at FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at ASC LIMIT 50",
+      "SELECT role, content, created_at FROM (SELECT role, content, created_at, id FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC, id DESC LIMIT 50) recent ORDER BY created_at ASC, id ASC",
       [req.user.id, chapitre]
     );
     return res.json({ history: rows });
