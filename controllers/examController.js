@@ -126,6 +126,14 @@ async function submitAttempt(req, res) {
   if (typeof answers !== "string" || !answers.trim() || answers.length > 20000) {
     return res.status(400).json({ error: "Les réponses sont requises (20 000 caractères maximum)." });
   }
+  // Une copie composée uniquement de questions non répondues ne doit jamais
+  // déclencher une correction IA ni générer une note/XP.
+  const substantiveAnswers = answers.split(/\\r?\\n/)
+    .filter((line) => !/^\\s*Question\\s+.+:\\s*Non répondue\\.?\\s*$/i.test(line))
+    .filter((line) => !/^\\s*Aucune réponse fournie\\.?\\s*$/i.test(line));
+  if (substantiveAnswers.length === 0) {
+    return res.status(400).json({ error: "Aucune réponse exploitable. Aucun résultat ni XP ne peut être attribué." });
+  }
   try {
     const correction = await completeChat({
       systemPrompt: CORRECTION_SYSTEM_PROMPT + `
