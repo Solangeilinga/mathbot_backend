@@ -35,6 +35,7 @@ async function bootstrap() {
     ? "Le compte est déjà super administrateur."
     : "Premier super administrateur configuré.");
   console.log("Adresse :", result.email);
+  return result;
 }
 
 if (require.main === module) {
