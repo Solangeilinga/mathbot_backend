@@ -7,6 +7,7 @@ const { completeChat, isRateLimitError } = require("../lib/ai");
 const { CORRECTION_SYSTEM_PROMPT } = require("../lib/prompts");
 const { usageRecorder } = require("../lib/aiUsage");
 const { parseGrade } = require("../lib/examGrade");
+const { hasSubstantiveExamAnswers } = require("../lib/examAnswers");
 
 const DEMO_DURATION_SECONDS = 2 * 60 * 60;
 const ATTEMPT_MAX_HOURS = 4;
@@ -126,12 +127,8 @@ async function submitAttempt(req, res) {
   if (typeof answers !== "string" || !answers.trim() || answers.length > 20000) {
     return res.status(400).json({ error: "Les réponses sont requises (20 000 caractères maximum)." });
   }
-  // Une copie composée uniquement de questions non répondues ne doit jamais
-  // déclencher une correction IA ni générer une note/XP.
-  const substantiveAnswers = answers.split(/\\r?\\n/)
-    .filter((line) => !/^\\s*Question\\s+.+:\\s*Non répondue\\.?\\s*$/i.test(line))
-    .filter((line) => !/^\\s*Aucune réponse fournie\\.?\\s*$/i.test(line));
-  if (substantiveAnswers.length === 0) {
+  // Refuse les copies vides ou composées uniquement de questions non répondues.
+  if (!hasSubstantiveExamAnswers(answers)) {
     return res.status(400).json({ error: "Aucune réponse exploitable. Aucun résultat ni XP ne peut être attribué." });
   }
   try {
