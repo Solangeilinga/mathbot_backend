@@ -25,6 +25,11 @@ test("SEBPAY webhook signature rejects invalid, altered and stale payloads", () 
       headers: { "x-sebpay-webhook-signature": `t=${timestamp},v1=${signature}` },
       rawBody,
     }), true);
+    // SebPay peut joindre deux signatures pendant la rotation du secret.
+    assert.equal(verifyWebhookSignature({
+      headers: { "x-sebpay-webhook-signature": `t=${timestamp},v1=${"0".repeat(64)},v1=${signature}` },
+      rawBody,
+    }), true);
     assert.equal(verifyWebhookSignature({
       headers: { "x-sebpay-webhook-signature": `t=${timestamp},v1=${"0".repeat(64)}` },
       rawBody,
