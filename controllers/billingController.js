@@ -291,20 +291,25 @@ function verifyWebhookSignature(req) {
   const header = req.headers["x-sebpay-webhook-signature"];
   if (!secret || typeof header !== "string" || !req.rawBody) return false;
 
-  const timestampMatch = header.match(/(?:^|,)t=(\d+)/);
-  const signatureMatch = header.match(/(?:^|,)v1=([a-f0-9]{64})/i);
-  if (!timestampMatch || !signatureMatch) return false;
+  const timestampMatch = header.match(/(?:^|,)\\s*t=(\\d+)/);
+  const signatureMatches = [...header.matchAll(/(?:^|,)\\s*v1=([a-f0-9]{64})(?=,|$)/gi)];
+  if (!timestampMatch || signatureMatches.length === 0) return false;
 
   const timestamp = Number(timestampMatch[1]);
   if (!Number.isFinite(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
 
   const expected = crypto
     .createHmac("sha256", secret)
-    .update(String(timestamp) + "." )
+    .update(String(timestamp) + ".")
     .update(req.rawBody)
     .digest();
-  const received = Buffer.from(signatureMatch[1], "hex");
-  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+
+  // SebPay peut envoyer plusieurs v1 pendant les 24 h suivant une rotation
+  // du secret. Accepter toute signature valide, en comparaison constante.
+  return signatureMatches.some((match) => {
+    const received = Buffer.from(match[1], "hex");
+    return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+  });
 }
 
 async function handleWebhook(req, res) {
