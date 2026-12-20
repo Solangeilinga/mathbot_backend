@@ -14,7 +14,8 @@
     "db:index-real-annales": "node scripts/indexRealAnnales.js",
     "rag:eval": "node scripts/evalRag.js",
     "tutor:eval": "node scripts/evalTutor.js",
-    "test": "node --test"
+    "test": "node --test",
+    "admin:bootstrap": "node scripts/bootstrapSuperAdmin.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
