@@ -5,6 +5,8 @@ const { completeChat, analyzeImage, getGeminiClient, isRateLimitError } = requir
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 const { usageRecorder } = require("../lib/aiUsage");
 const { hasActiveSubscription } = require("../lib/subscription");
+const { fitChatContext } = require("../lib/chatContext");
+const { validateExerciseImage } = require("../lib/imageValidation");
 
 async function analyze(req, res) {
   const { imageBase64, imageType, exerciseText, chapitre } = req.body;
@@ -17,13 +19,12 @@ async function analyze(req, res) {
   if (chapitre !== undefined && (typeof chapitre !== "string" || chapitre.length > 100)) {
     return res.status(400).json({ error: "Le chapitre est invalide." });
   }
+  let validatedImageMimeType = null;
   if (hasImage) {
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-    if (imageBase64.length > 7_100_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
-      return res.status(400).json({ error: "Image invalide ou trop volumineuse (5 Mo max.)." });
-    }
-    if (imageType && !allowedTypes.includes(imageType)) {
-      return res.status(400).json({ error: "Format d'image non pris en charge. Utilise JPG, PNG ou WEBP." });
+    try {
+      ({ mimeType: validatedImageMimeType } = validateExerciseImage(imageBase64, imageType));
+    } catch (validationError) {
+      return res.status(400).json({ error: validationError.message });
     }
   }
 
@@ -56,6 +57,7 @@ async function analyze(req, res) {
           chapitre: chapitreNormalise,
           queryText: exerciseText.trim(),
           topK: 3,
+          signal: req.aiAbortSignal,
           onUsage: usageRecorder({ userId, feature: "rag_embedding", reservationId: req.aiCreditReservation?.id }),
         })
       : [];
@@ -66,16 +68,34 @@ async function analyze(req, res) {
       if (!getGeminiClient()) {
         return res.status(503).json({ error: "GEMINI_API_KEY manquant — nécessaire pour la reconnaissance d'image." });
       }
+      const imagePrompt = systemPrompt
+        + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé."
+        + (hasText
+          ? "\n\nInformations complémentaires fournies par l'élève :\n" + exerciseText.trim()
+          : "");
+      const imageContext = fitChatContext({
+        systemPrompt: imagePrompt,
+        messages: [{ role: "user", content: "" }],
+        maxInputChars: (hasText ? 17000 + exerciseText.length : 15000),
+      });
       reply = await analyzeImage({
-        imageBase64, mimeType: imageType || "image/jpeg",
-        prompt: systemPrompt + "\n\nAnalyse l'exercice visible sur cette image et suis le format demandé.",
+        imageBase64, mimeType: validatedImageMimeType,
+        prompt: imageContext.systemPrompt,
+        signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "exercise_photo_analysis", reservationId: req.aiCreditReservation?.id }),
       });
     } else {
       const userMessage = `Voici l'exercice à analyser :\n\n${exerciseText.trim()}\n\nAnalyse-le et suis le format demandé.`;
+      const exerciseContext = fitChatContext({
+        systemPrompt,
+        messages: [{ role: "user", content: userMessage }],
+        maxInputChars: 16000 + exerciseText.length,
+      });
       reply = await completeChat({
-        systemPrompt, messages: [{ role: "user", content: userMessage }],
+        systemPrompt: exerciseContext.systemPrompt,
+        messages: exerciseContext.messages,
         maxTokens: 2600, temperature: 0.7,
+        signal: req.aiAbortSignal,
         onUsage: usageRecorder({ userId, feature: "exercise_text_correction", reservationId: req.aiCreditReservation?.id }),
       });
     }

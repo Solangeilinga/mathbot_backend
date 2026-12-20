@@ -1,5 +1,6 @@
 // controllers/ttsController.js — Synthèse vocale : ElevenLabs (timeout 7s) → Gemini TTS → silence
 const { recordAiUsage } = require("../lib/aiUsage");
+const { randomUUID } = require("crypto");
 
 function cleanText(text) {
   return (text || "")
@@ -11,12 +12,15 @@ function cleanText(text) {
     .slice(0, 800);
 }
 
-async function elevenLabsTTS(text, timeoutMs = 4000) {
+async function elevenLabsTTS(text, timeoutMs = 4000, signal) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   const voiceId = process.env.ELEVENLABS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM";
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new Error("TTS provider timeout")), timeoutMs);
+  const abortUpstream = () => controller.abort(signal?.reason || new Error("Client disconnected"));
+  if (signal?.aborted) abortUpstream();
+  else signal?.addEventListener("abort", abortUpstream, { once: true });
 
   try {
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
@@ -41,6 +45,7 @@ async function elevenLabsTTS(text, timeoutMs = 4000) {
     return buf.toString("base64");
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abortUpstream);
   }
 }
 
@@ -64,36 +69,56 @@ function pcmToWav(pcm, sampleRate = 24000) {
   return Buffer.concat([header, pcm]);
 }
 
-async function geminiTTS(text) {
+async function geminiTTS(text, signal) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Pas de clé Gemini");
 
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      contents: [
-        { parts: [{ text: `Lis ce texte en français avec une voix pédagogique et bienveillante : "${text}"` }] },
-      ],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } },
-      },
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const parsed = await res.json();
-  if (parsed.error) throw new Error(parsed.error.message);
-  const inline = parsed.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-  if (!inline?.data) throw new Error("Pas d'audio Gemini");
+  const prompt = `Lis ce texte en français avec une voix pédagogique et bienveillante : "${text}"`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Gemini TTS timeout")), 15000);
+  const abortUpstream = () => controller.abort(signal?.reason || new Error("Client disconnected"));
+  if (signal?.aborted) abortUpstream();
+  else signal?.addEventListener("abort", abortUpstream, { once: true });
 
-  const rate = Number(/rate=(\d+)/i.exec(inline.mimeType || "")?.[1]) || 24000;
-  const wav = pcmToWav(Buffer.from(inline.data, "base64"), rate);
-  return { audio: wav.toString("base64"), mime: "audio/wav" };
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } },
+        },
+      }),
+      signal: controller.signal,
+    });
+    const parsed = await res.json();
+    if (parsed.error) throw new Error(parsed.error.message);
+    const inline = parsed.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    if (!inline?.data) throw new Error("Pas d'audio Gemini");
+
+    const rate = Number(/rate=(\d+)/i.exec(inline.mimeType || "")?.[1]) || 24000;
+    const pcm = Buffer.from(inline.data, "base64");
+    const wav = pcmToWav(pcm, rate);
+    const audioDurationSeconds = pcm.length / (rate * 2);
+    return {
+      audio: wav.toString("base64"),
+      mime: "audio/wav",
+      inputChars: prompt.length,
+      inputTokens: Math.ceil(prompt.length / 4),
+      outputTokens: Math.ceil(audioDurationSeconds * 25),
+    };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abortUpstream);
+  }
 }
 
 async function synthesize(req, res) {
   const startedAt = Date.now();
+  const elevenLabsUsageEventId = randomUUID();
+  const geminiUsageEventId = randomUUID();
   const { text } = req.body || {};
   if (typeof text !== "string" || !text.trim()) {
     return res.status(400).json({ error: "text requis." });
@@ -107,43 +132,77 @@ async function synthesize(req, res) {
 
   if (process.env.ELEVENLABS_API_KEY) {
     try {
-      const audio = await elevenLabsTTS(clean, 7000);
+      const audio = await elevenLabsTTS(clean, 7000, req.aiAbortSignal);
       await recordAiUsage({
         userId: req.user.id,
         feature: "text_to_speech",
         reservationId: req.aiCreditReservation?.id,
+        usageEventId: elevenLabsUsageEventId,
         provider: "elevenlabs",
         model: "eleven_flash_v2_5",
         inputChars: clean.length,
         durationMs: Date.now() - startedAt,
         metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
       });
-      return res.json({ audioContent: audio, mimeType: "audio/mpeg", source: "elevenlabs" });
+      if (!res.destroyed) return res.json({ audioContent: audio, mimeType: "audio/mpeg", source: "elevenlabs" });
+      return;
     } catch (err) {
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        usageEventId: elevenLabsUsageEventId,
+        provider: "elevenlabs",
+        model: "eleven_flash_v2_5",
+        inputChars: clean.length,
+        durationMs: Date.now() - startedAt,
+        status: "error",
+        errorCode: String(err?.status || err?.code || "TTS_PROVIDER_ERROR").slice(0, 100),
+        metadata: { attempt: "provider_fallback" },
+      });
       console.warn("[tts] ElevenLabs:", err.message);
+      if (req.aiAbortSignal?.aborted) return;
     }
   }
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      const { audio, mime } = await geminiTTS(clean);
+      const { audio, mime, inputChars, inputTokens, outputTokens } = await geminiTTS(clean, req.aiAbortSignal);
       await recordAiUsage({
         userId: req.user.id,
         feature: "text_to_speech",
         reservationId: req.aiCreditReservation?.id,
+        usageEventId: geminiUsageEventId,
+        provider: "gemini",
+        model: GEMINI_TTS_MODEL,
+        inputChars,
+        inputTokens,
+        outputTokens,
+        durationMs: Date.now() - startedAt,
+        metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
+      });
+      if (!res.destroyed) return res.json({ audioContent: audio, mimeType: mime, source: "gemini" });
+      return;
+    } catch (err) {
+      await recordAiUsage({
+        userId: req.user.id,
+        feature: "text_to_speech",
+        reservationId: req.aiCreditReservation?.id,
+        usageEventId: geminiUsageEventId,
         provider: "gemini",
         model: GEMINI_TTS_MODEL,
         inputChars: clean.length,
         durationMs: Date.now() - startedAt,
-        metadata: { outputBytes: Buffer.byteLength(audio, "base64") },
+        status: "error",
+        errorCode: String(err?.status || err?.code || "TTS_PROVIDER_ERROR").slice(0, 100),
+        metadata: { attempt: "final_provider" },
       });
-      return res.json({ audioContent: audio, mimeType: mime, source: "gemini" });
-    } catch (err) {
       console.warn("[tts] Gemini:", err.message);
+      if (req.aiAbortSignal?.aborted) return;
     }
   }
 
-  return res.json({ silent: true, source: "none" });
+  if (!res.destroyed) return res.json({ silent: true, source: "none" });
 }
 
 module.exports = { synthesize };
