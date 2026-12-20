@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   currentPeriodStart,
+  positiveConfigNumber,
   usdToCredits,
   getMonthlyAllowance,
   estimateReservationCredits,
@@ -9,6 +10,17 @@ const {
   calculateAbandonedReservationCharge,
 } = require("../lib/aiCredits");
 const { estimateAiCost } = require("../lib/aiPricing");
+
+
+test("AI budget configuration falls back safely for invalid values", () => {
+  assert.equal(positiveConfigNumber(undefined, 0.00001), 0.00001);
+  assert.equal(positiveConfigNumber("0", 0.00001), 0.00001);
+  assert.equal(positiveConfigNumber("-1", 3000, { integer: true }), 3000);
+  assert.equal(positiveConfigNumber("NaN", 25000, { integer: true }), 25000);
+  assert.equal(positiveConfigNumber("12.5", 3000, { integer: true }), 3000);
+  assert.equal(positiveConfigNumber("4200", 3000, { integer: true }), 4200);
+  assert.equal(positiveConfigNumber("0.00002", 0.00001), 0.00002);
+});
 
 test("monthly period is anchored to the first day in UTC", () => {
   assert.equal(currentPeriodStart(new Date("2026-12-11T23:59:59.000Z")), "2026-12-01");
