@@ -6,11 +6,24 @@ const { streamChatText, isRateLimitError } = require("../lib/ai");
 const { generateMemory } = require("../lib/memory");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 
+function parsePedagogicalProfile(raw) {
+  if (!raw) return null;
+  try {
+    return typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch (err) {
+    // Un profil historique mal formé ne doit pas rendre le tuteur indisponible.
+    console.warn("[chat/profile] profil pédagogique invalide :", err.message);
+    return null;
+  }
+}
+
 // GET /api/chat/welcome?chapitre=... — message de bienvenue en streaming
 async function welcome(req, res) {
-  const chapitre = req.query.chapitre;
+  const chapitre = typeof req.query.chapitre === "string" ? req.query.chapitre.trim() : "";
   const userId = req.user.id;
-  if (!chapitre) return res.status(400).json({ error: "chapitre requis." });
+  if (!chapitre || chapitre.length > 100) {
+    return res.status(400).json({ error: "Un chapitre valide est requis (100 caractères maximum)." });
+  }
 
   let prenom, histCount, profilRow;
   try {
@@ -27,7 +40,7 @@ async function welcome(req, res) {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  const profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+  const profil = parsePedagogicalProfile(profilRow?.profil_pedagogique);
   const hasHistory = Number(histCount?.cnt || 0) > 2;
   const instruction = buildWelcomeInstruction(prenom, chapitre, profil, hasHistory);
   const systemPrompt = buildSystemPrompt(chapitre, profil, prenom);
@@ -74,16 +87,24 @@ async function welcome(req, res) {
 
 // POST /api/chat/message — envoi d'un message, réponse en streaming + RAG
 async function sendMessage(req, res) {
-  const { message, chapitre } = req.body;
+  const rawMessage = req.body?.message;
+  const rawChapitre = req.body?.chapitre;
+  const message = typeof rawMessage === "string" ? rawMessage.trim() : "";
+  const chapitre = typeof rawChapitre === "string" ? rawChapitre.trim() : "";
   const userId = req.user.id;
-  if (!message || !chapitre) return res.status(400).json({ error: "message et chapitre requis." });
+  if (!message || !chapitre) {
+    return res.status(400).json({ error: "message et chapitre requis." });
+  }
+  if (message.length > 4000 || chapitre.length > 100) {
+    return res.status(413).json({ error: "Le message est limité à 4 000 caractères et le chapitre à 100 caractères." });
+  }
 
   let prenom, historyRows, profilRow, ragChunks;
   try {
     [{ prenom }, historyRows, profilRow, ragChunks] = await Promise.all([
       resolvePrenom(userId, req.user),
       query(
-        "SELECT role, content FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at ASC LIMIT 20",
+        "SELECT role, content FROM (SELECT role, content, created_at, id FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC, id DESC LIMIT 20) recent ORDER BY created_at ASC, id ASC",
         [userId, chapitre]
       ),
       queryOne("SELECT profil_pedagogique FROM users WHERE id = ?", [userId]),
@@ -94,13 +115,18 @@ async function sendMessage(req, res) {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  const profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+  const profil = parsePedagogicalProfile(profilRow?.profil_pedagogique);
   const systemPrompt = buildSystemPrompt(chapitre, profil, prenom) + formatRagContext(ragChunks);
 
-  await run(
-    "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
-    [userId, chapitre, message]
-  );
+  try {
+    await run(
+      "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
+      [userId, chapitre, message]
+    );
+  } catch (err) {
+    console.error("[chat/message] sauvegarde du message utilisateur:", err.message);
+    return res.status(500).json({ error: "Impossible d'enregistrer ton message. Réessaie." });
+  }
 
   // Le statut HTTP est envoyé maintenant : toute erreur pendant la génération
   // ne peut plus changer le code de statut, elle est ajoutée en texte visible.
@@ -144,11 +170,8 @@ async function sendMessage(req, res) {
         [userId, chapitre, fullText]
       );
     }
-    await run("UPDATE progression SET sessions = sessions + 1 WHERE user_id = ? AND chapitre = ?", [
-      userId,
-      chapitre,
-    ]);
-
+    // Le compteur "sessions" est mis à jour lors d'une session/examen terminée,
+    // pas à chaque message envoyé au tuteur.
     const count = await queryOne(
       "SELECT COUNT(*) as cnt FROM conversation_history WHERE user_id = ? AND chapitre = ? AND role = 'assistant'",
       [userId, chapitre]
@@ -167,7 +190,7 @@ async function getHistory(req, res) {
   const chapitre = decodeURIComponent(req.params.chapitre);
   try {
     const rows = await query(
-      "SELECT role, content, created_at FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at ASC LIMIT 50",
+      "SELECT role, content, created_at FROM (SELECT role, content, created_at, id FROM conversation_history WHERE user_id = ? AND chapitre = ? ORDER BY created_at DESC, id DESC LIMIT 50) recent ORDER BY created_at ASC, id ASC",
       [req.user.id, chapitre]
     );
     return res.json({ history: rows });

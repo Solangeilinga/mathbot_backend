@@ -32,4 +32,13 @@ const ttsLimiter = rateLimit({
   message: { error: "Trop de requêtes TTS." },
 });
 
-module.exports = { authLimiter, chatLimiter, ttsLimiter };
+
+const aiLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Trop de demandes de correction/analyse. Réessaie dans quelques minutes." },
+});
+
+module.exports = { authLimiter, chatLimiter, ttsLimiter, aiLimiter };
