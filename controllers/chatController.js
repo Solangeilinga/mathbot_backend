@@ -19,9 +19,11 @@ function parsePedagogicalProfile(raw) {
 
 // GET /api/chat/welcome?chapitre=... — message de bienvenue en streaming
 async function welcome(req, res) {
-  const chapitre = req.query.chapitre;
+  const chapitre = typeof req.query.chapitre === "string" ? req.query.chapitre.trim() : "";
   const userId = req.user.id;
-  if (!chapitre) return res.status(400).json({ error: "chapitre requis." });
+  if (!chapitre || chapitre.length > 100) {
+    return res.status(400).json({ error: "Un chapitre valide est requis (100 caractères maximum)." });
+  }
 
   let prenom, histCount, profilRow;
   try {
@@ -85,9 +87,17 @@ async function welcome(req, res) {
 
 // POST /api/chat/message — envoi d'un message, réponse en streaming + RAG
 async function sendMessage(req, res) {
-  const { message, chapitre } = req.body;
+  const rawMessage = req.body?.message;
+  const rawChapitre = req.body?.chapitre;
+  const message = typeof rawMessage === "string" ? rawMessage.trim() : "";
+  const chapitre = typeof rawChapitre === "string" ? rawChapitre.trim() : "";
   const userId = req.user.id;
-  if (!message || !chapitre) return res.status(400).json({ error: "message et chapitre requis." });
+  if (!message || !chapitre) {
+    return res.status(400).json({ error: "message et chapitre requis." });
+  }
+  if (message.length > 4000 || chapitre.length > 100) {
+    return res.status(413).json({ error: "Le message est limité à 4 000 caractères et le chapitre à 100 caractères." });
+  }
 
   let prenom, historyRows, profilRow, ragChunks;
   try {
@@ -108,10 +118,15 @@ async function sendMessage(req, res) {
   const profil = parsePedagogicalProfile(profilRow?.profil_pedagogique);
   const systemPrompt = buildSystemPrompt(chapitre, profil, prenom) + formatRagContext(ragChunks);
 
-  await run(
-    "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
-    [userId, chapitre, message]
-  );
+  try {
+    await run(
+      "INSERT INTO conversation_history (user_id, chapitre, role, content) VALUES (?, ?, 'user', ?)",
+      [userId, chapitre, message]
+    );
+  } catch (err) {
+    console.error("[chat/message] sauvegarde du message utilisateur:", err.message);
+    return res.status(500).json({ error: "Impossible d'enregistrer ton message. Réessaie." });
+  }
 
   // Le statut HTTP est envoyé maintenant : toute erreur pendant la génération
   // ne peut plus changer le code de statut, elle est ajoutée en texte visible.
