@@ -333,6 +333,9 @@ async function handleWebhook(req, res) {
     }
 
     const session = await retrieveSebpaySession(event.checkout_session_id);
+    if (String(session.id || "") !== String(event.checkout_session_id)) {
+      return res.status(400).json({ error: "La session retournée par SebPay ne correspond pas au webhook." });
+    }
     if (session.transaction_status === "approved") {
       await activatePaidOrder(order, session);
     }
