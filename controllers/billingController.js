@@ -291,8 +291,8 @@ function verifyWebhookSignature(req) {
   const header = req.headers["x-sebpay-webhook-signature"];
   if (!secret || typeof header !== "string" || !req.rawBody) return false;
 
-  const timestampMatch = header.match(/(?:^|,)\\s*t=(\\d+)/);
-  const signatureMatches = [...header.matchAll(/(?:^|,)\\s*v1=([a-f0-9]{64})(?=,|$)/gi)];
+  const timestampMatch = header.match(/(?:^|,)\s*t=(\d+)/);
+  const signatureMatches = [...header.matchAll(/(?:^|,)\s*v1=([a-f0-9]{64})(?=,|$)/gi)];
   if (!timestampMatch || signatureMatches.length === 0) return false;
 
   const timestamp = Number(timestampMatch[1]);
