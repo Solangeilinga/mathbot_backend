@@ -6,6 +6,17 @@ const { streamChatText, isRateLimitError } = require("../lib/ai");
 const { generateMemory } = require("../lib/memory");
 const { retrieveRelevantExercises, formatRagContext } = require("../lib/rag");
 
+function parsePedagogicalProfile(raw) {
+  if (!raw) return null;
+  try {
+    return typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch (err) {
+    // Un profil historique mal formé ne doit pas rendre le tuteur indisponible.
+    console.warn("[chat/profile] profil pédagogique invalide :", err.message);
+    return null;
+  }
+}
+
 // GET /api/chat/welcome?chapitre=... — message de bienvenue en streaming
 async function welcome(req, res) {
   const chapitre = req.query.chapitre;
@@ -27,7 +38,7 @@ async function welcome(req, res) {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  const profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+  const profil = parsePedagogicalProfile(profilRow?.profil_pedagogique);
   const hasHistory = Number(histCount?.cnt || 0) > 2;
   const instruction = buildWelcomeInstruction(prenom, chapitre, profil, hasHistory);
   const systemPrompt = buildSystemPrompt(chapitre, profil, prenom);
@@ -94,7 +105,7 @@ async function sendMessage(req, res) {
     return res.status(500).json({ error: "Erreur serveur." });
   }
 
-  const profil = profilRow?.profil_pedagogique ? JSON.parse(profilRow.profil_pedagogique) : null;
+  const profil = parsePedagogicalProfile(profilRow?.profil_pedagogique);
   const systemPrompt = buildSystemPrompt(chapitre, profil, prenom) + formatRagContext(ragChunks);
 
   await run(
